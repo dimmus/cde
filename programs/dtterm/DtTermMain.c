@@ -683,7 +683,8 @@ SetSavedBitmap(Widget view, const char *name)
 }
 
 static void
-LoadAppearanceDefaults(Widget view)
+LoadAppearanceDefaults(Widget view, Boolean loadFont, Boolean loadSize,
+	Boolean loadTheme)
 {
     typedef struct { String face, size, theme, bitmap; } ExplicitAppearance;
     static XtResource resources[] = {
@@ -699,6 +700,9 @@ LoadAppearanceDefaults(Widget view)
     Widget term = ((DtTermViewWidget)view)->termview.term;
     DtTermPreferences prefs;
     ExplicitAppearance viewArgs, termArgs;
+    XrmValue desktopFont = {0};
+    char *type;
+    Boolean explicitBitmap;
     Arg args[3];
     Cardinal n = 0;
 
@@ -708,17 +712,24 @@ LoadAppearanceDefaults(Widget view)
     /* Look up the actual widget paths so explicit Xt resources still win. */
     XtGetApplicationResources(term, &termArgs, resources, XtNumber(resources), NULL, 0);
     XtGetApplicationResources(view, &viewArgs, resources, XtNumber(resources), NULL, 0);
-    if (prefs.themeSet && !termArgs.theme) {
+    /* A bare userFont match is the desktop fallback. Xt string resources
+     * point into the Xrm database, so compare the entries, not their text:
+     * a dtterm-specific entry can intentionally name the same font. */
+    (void) XrmGetResource(XtScreenDatabase(XtScreen(term)), DtNuserFont,
+			  DtCUserFont, &type, &desktopFont);
+    explicitBitmap = (termArgs.bitmap && termArgs.bitmap != desktopFont.addr) ||
+	(viewArgs.bitmap && viewArgs.bitmap != desktopFont.addr);
+    if (loadTheme && prefs.themeSet && !termArgs.theme) {
 	XtSetArg(args[n], "colorTheme", prefs.theme); ++n;
     }
     if (prefs.fontSet) {
-	if (!termArgs.bitmap && !viewArgs.bitmap) {
+	if (loadFont && !explicitBitmap) {
 	    SetSavedBitmap(view, prefs.bitmap);
 	    if (!termArgs.face) {
 		XtSetArg(args[n], "faceName", prefs.face); ++n;
 	    }
 	}
-	if (!termArgs.size) {
+	if (loadSize && !termArgs.size) {
 	    XtSetArg(args[n], "faceSize", prefs.size); ++n;
 	}
     }
@@ -942,7 +953,7 @@ CreateInstance
 
     termViewWidget = DtCreateTermView(topLevelWidget, name, arglist, argcnt);
     if (!RestoringTerms)
-	LoadAppearanceDefaults(termViewWidget);
+	LoadAppearanceDefaults(termViewWidget, True, True, True);
     XtAddCallback(termViewWidget, DtNappearanceChangedCallback,
 		  SaveAppearanceDefaults, NULL);
 
@@ -2000,10 +2011,28 @@ RestoreTerm(
     int			  ac;
     int			  rows = 0;
     int			  columns = 0;
+    Boolean savedFont, savedSize, savedTheme;
+    long bitmapIndex = 0;
 
     sprintf(buf, "dtterm_%d", termNum);
     xrm_name[0] = XrmStringToQuark(buf);
     xrm_name[2] = 0;
+
+    xrm_name[1] = XrmStringToQuark("faceName");
+    savedFont = XrmQGetResource(db, xrm_name, xrm_name, &rep_type, &value);
+    xrm_name[1] = XrmStringToQuark("bitmapFontName");
+    if (XrmQGetResource(db, xrm_name, xrm_name, &rep_type, &value))
+	savedFont = True;
+    xrm_name[1] = XrmStringToQuark("userFontListIndex");
+    if (XrmQGetResource(db, xrm_name, xrm_name, &rep_type, &value))
+	bitmapIndex = atol(value.addr);
+    xrm_name[1] = XrmStringToQuark("faceSize");
+    savedSize = XrmQGetResource(db, xrm_name, xrm_name, &rep_type, &value);
+    xrm_name[1] = XrmStringToQuark("colorTheme");
+    savedTheme = XrmQGetResource(db, xrm_name, xrm_name, &rep_type, &value);
+    /* Older snapshots wrote index zero even if no font was chosen. */
+    LoadAppearanceDefaults((Widget)dtvw, !savedFont && bitmapIndex <= 0,
+			   !savedSize, !savedTheme);
 
 /* Pass 1, before widget realization...
  */
@@ -2081,10 +2110,8 @@ RestoreTerm(
     xrm_name[1] = XrmStringToQuark("bitmapFontName");
     if (XrmQGetResource(db, xrm_name, xrm_name, &rep_type, &value)) {
 	SetSavedBitmap((Widget)dtvw, value.addr);
-    } else {
-	xrm_name[1] = XrmStringToQuark("userFontListIndex");
-	if (XrmQGetResource(db, xrm_name, xrm_name, &rep_type, &value))
-	    _DtTermViewSetUserFontListIndex((Widget)dtvw, atol(value.addr));
+    } else if (savedFont || bitmapIndex > 0) {
+	_DtTermViewSetUserFontListIndex((Widget)dtvw, bitmapIndex);
     }
 
     (void) XtSetValues((Widget)dtvw, al, ac);
