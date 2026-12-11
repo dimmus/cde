@@ -72,6 +72,7 @@
 #include "TermView.h"
 #include "TermViewMenu.h"
 #include "DtTermMain.h"
+#include "DtTermPreferences.h"
 #include "DtTermSyntax.h"
 #ifdef	TERMINAL_SERVER
 #include "DtTermServer.h"
@@ -81,19 +82,10 @@
 #ifdef	LOG_USAGE
 #include "DtTermLogit.h"
 #endif	/* LOG_USAGE */
-#ifdef  HPVUE
-#include <Xv/Session.h>
-#include <Xv/EnvControl.h>
-#define DtSessionSavePath 	XvSessionSavePath 
-#define DtSessionRestorePath 	XvSessionRestorePath 
-#define DtWsmGetWorkspacesOccupied XvGetWorkspacePresence
-#define DtWsmSetWorkspacesOccupied XvSetWorkspaceHints
-#else   /*  HPVUE */
 #include <Dt/Dt.h>
 #include <Dt/Wsm.h>
 #include <Dt/EnvControlP.h>
 #include <Dt/Session.h>
-#endif  /* HPVUE */ 
 
 /* From Xm/BaseClassI.h */
 extern XmWidgetExtData _XmGetWidgetExtData( 
@@ -268,6 +260,9 @@ static XrmOptionDescRec optionDescList[] = {
 {"+cu",            "*curses",           XrmoptionNoArg,  (XtPointer) _false},
 {"-e",             NULL,		XrmoptionSkipLine,
 							 (XtPointer) NULL},
+{"-fa",            "*faceName",        XrmoptionSepArg, (XtPointer) NULL},
+{"-fs",            "*faceSize",        XrmoptionSepArg, (XtPointer) NULL},
+{"-theme",         "*colorTheme",      XrmoptionSepArg, (XtPointer) NULL},
 {"-fb",            "*userBoldFont",	XrmoptionSepArg, (XtPointer) NULL},
 {"-fn",            "*userFont",		XrmoptionSepArg, (XtPointer) NULL},
 {"+iconic",        ".iconic",           XrmoptionNoArg,  (XtPointer) _false},
@@ -666,6 +661,97 @@ AddMenubarToggle
 }
 
 static void
+SetSavedBitmap(Widget view, const char *name)
+{
+    DtTermViewWidget tv = (DtTermViewWidget)view;
+    XmFontList font;
+    XrmValue from, to;
+    String copy;
+
+    if (!name || !*name)
+	return;
+    from.addr = (XPointer)name;
+    from.size = strlen(name) + 1;
+    to.addr = (XPointer)&font;
+    to.size = sizeof(font);
+    if (!XtConvertAndStore(view, XmRString, &from, XmRFontList, &to) || !font)
+	return;
+    copy = XtNewString(name);
+    XtVaSetValues(view, DtNuserFont, font, NULL);
+    XtFree(tv->termview.userFontName);
+    tv->termview.userFontName = copy;
+}
+
+static void
+LoadAppearanceDefaults(Widget view)
+{
+    typedef struct { String face, size, theme, bitmap; } ExplicitAppearance;
+    static XtResource resources[] = {
+	{ "faceName", "FaceName", XtRString, sizeof(String),
+	  XtOffsetOf(ExplicitAppearance, face), XtRImmediate, NULL },
+	{ "faceSize", "FaceSize", XtRString, sizeof(String),
+	  XtOffsetOf(ExplicitAppearance, size), XtRImmediate, NULL },
+	{ "colorTheme", "ColorTheme", XtRString, sizeof(String),
+	  XtOffsetOf(ExplicitAppearance, theme), XtRImmediate, NULL },
+	{ DtNuserFont, DtCUserFont, XtRString, sizeof(String),
+	  XtOffsetOf(ExplicitAppearance, bitmap), XtRImmediate, NULL }
+    };
+    Widget term = ((DtTermViewWidget)view)->termview.term;
+    DtTermPreferences prefs;
+    ExplicitAppearance viewArgs, termArgs;
+    Arg args[3];
+    Cardinal n = 0;
+
+    DtTermReadPreferences(&prefs);
+    if (!prefs.fontSet && !prefs.themeSet)
+	return;
+    /* Look up the actual widget paths so explicit Xt resources still win. */
+    XtGetApplicationResources(term, &termArgs, resources, XtNumber(resources), NULL, 0);
+    XtGetApplicationResources(view, &viewArgs, resources, XtNumber(resources), NULL, 0);
+    if (prefs.themeSet && !termArgs.theme) {
+	XtSetArg(args[n], "colorTheme", prefs.theme); ++n;
+    }
+    if (prefs.fontSet) {
+	if (!termArgs.bitmap && !viewArgs.bitmap) {
+	    SetSavedBitmap(view, prefs.bitmap);
+	    if (!termArgs.face) {
+		XtSetArg(args[n], "faceName", prefs.face); ++n;
+	    }
+	}
+	if (!termArgs.size) {
+	    XtSetArg(args[n], "faceSize", prefs.size); ++n;
+	}
+    }
+    if (n)
+	XtSetValues(term, args, n);
+}
+
+static void
+SaveAppearanceDefaults(Widget view, XtPointer closure, XtPointer callData)
+{
+    DtTermViewWidget tv = (DtTermViewWidget)view;
+    DtTermPreferences prefs = {0};
+    String face = NULL, theme = NULL, bitmap = tv->termview.userFontName;
+    Boolean saveFont = strcmp((const char *)callData, "font") == 0;
+
+    (void)closure;
+    XtVaGetValues(tv->termview.term, "faceName", &face, "faceSize", &prefs.size,
+		  "colorTheme", &theme, NULL);
+    if ((face && strlen(face) >= sizeof(prefs.face)) ||
+	(bitmap && strlen(bitmap) >= sizeof(prefs.bitmap))) {
+	if (saveFont)
+	    return;
+    } else {
+	snprintf(prefs.face, sizeof(prefs.face), "%s", face ? face : "");
+	snprintf(prefs.bitmap, sizeof(prefs.bitmap), "%s", bitmap ? bitmap : "");
+    }
+    snprintf(prefs.theme, sizeof(prefs.theme), "%s", theme ? theme : "default");
+    if (!DtTermSavePreferences(&prefs, saveFont))
+	XtAppWarning(XtWidgetToApplicationContext(view),
+		     "dtterm: could not save ~/.dt/dttermrc");
+}
+
+static void
 CloneCallback(Widget wid, XtPointer client_data, XtPointer call_data)
 {
     DtTermViewWidget w = (DtTermViewWidget) wid;
@@ -743,6 +829,21 @@ CloneCallback(Widget wid, XtPointer client_data, XtPointer call_data)
 	    0);
 #endif	/* COPY_WHEN_CLONING */
 
+    {
+	Widget oldTerm = w->termview.term;
+	Widget newTerm = ((DtTermViewWidget)termWidget)->termview.term;
+	String face = NULL, theme = NULL;
+	int size = 12;
+
+	XtVaGetValues(oldTerm, "faceName", &face, "faceSize", &size,
+		      "colorTheme", &theme, NULL);
+	SetSavedBitmap(termWidget, w->termview.userFontName);
+	XtVaSetValues(newTerm, "faceName", face, "faceSize", size,
+		      "colorTheme", theme, NULL);
+    }
+    XtAddCallback(termWidget, DtNappearanceChangedCallback,
+		  SaveAppearanceDefaults, NULL);
+
     /* add a menubar toggle to the mwm pulldown... */
     (void) AddMenubarToggle(shellWidget, termWidget);
 
@@ -764,6 +865,39 @@ CloneCallback(Widget wid, XtPointer client_data, XtPointer call_data)
 
     (void) XtRealizeWidget(shellWidget);
     return;
+}
+
+/* Escape an Xrm string without letting a font name escape its key. */
+static void
+WriteAppearanceString(int fd, const char *value)
+{
+    const unsigned char *p = (const unsigned char *)(value ? value : "");
+
+    for (; *p; ++p) {
+	if (*p <= ' ' || *p == '\\' || *p == 0x7f)
+	    dprintf(fd, "\\%03o", (unsigned int)*p);
+	else
+	    (void) write(fd, p, 1);
+    }
+    (void) write(fd, "\n", 1);
+}
+
+static void
+SaveAppearance(DtTermViewWidget view, int number, int fd)
+{
+    String face = NULL, theme = NULL;
+    int size = 12;
+
+    XtVaGetValues(view->termview.term, "faceName", &face, "faceSize", &size,
+		  "colorTheme", &theme, NULL);
+    dprintf(fd, "*dtterm_%d*faceSize: %d\n*dtterm_%d*colorTheme: %s\n"
+	    "*dtterm_%d*faceName: ", number, size, number,
+	    theme ? theme : "default", number);
+    WriteAppearanceString(fd, face);
+    if (view->termview.userFontName) {
+	dprintf(fd, "*dtterm_%d*bitmapFontName: ", number);
+	WriteAppearanceString(fd, view->termview.userFontName);
+    }
 }
 
 static void
@@ -807,6 +941,10 @@ CreateInstance
 #endif	/* LOG_USAGE */
 
     termViewWidget = DtCreateTermView(topLevelWidget, name, arglist, argcnt);
+    if (!RestoringTerms)
+	LoadAppearanceDefaults(termViewWidget);
+    XtAddCallback(termViewWidget, DtNappearanceChangedCallback,
+		  SaveAppearanceDefaults, NULL);
 
     /* add a menubar toggle to the mwm pulldown... */
     (void) AddMenubarToggle(topLevelWidget, termViewWidget);
@@ -1166,13 +1304,7 @@ main(int argc, char **argv)
     /*
     ** set up the environment variables for this client...
     */
-#if defined(HPVUE)
-#if       (OSMINORVERSION > 01)
-    VuEnvControl(VUE_ENV_SET);
-#endif /* (OSMINORVERSION > 01) */
-#else
     _DtEnvControl(DT_ENV_SET);
-#endif   /* HPVUE */
 
     /* set up the I18N world... */
     (void) XtSetLanguageProc(NULL, NULL, NULL);
@@ -1549,7 +1681,7 @@ SaveTerm(
     struct _wmStateStruct {
 	CARD32		  state;
 	Window		  icon;
-    }			 *prop;
+    }			 *prop = NULL;
     Atom		  actualType;
     int			  actualFormat;
     unsigned long	  nItems;
@@ -1599,7 +1731,8 @@ SaveTerm(
 	    &actualFormat,
 	    &nItems,
 	    &bytesAfter,
-	    (unsigned char **) &prop))) {
+	    (unsigned char **) &prop)) && prop &&
+	    actualFormat == 32 && nItems >= 1) {
 	if (prop->state == IconicState) {
 	    sprintf(bufr, "*dtterm_%d.iconify: %s\n", cloneNum, "True");
 	} else {
@@ -1607,6 +1740,8 @@ SaveTerm(
 	}
 	write (fd, bufr, strlen(bufr));
     }
+    if (prop)
+	XFree(prop);
 	
     if(DtWsmGetWorkspacesOccupied(XtDisplay(dtvw), 
 				  XtWindow(XtParent(dtvw)), &pWsPresence,
@@ -1631,6 +1766,7 @@ SaveTerm(
     sprintf(bufr, "*dtterm_%d.userFontListIndex: %d\n", cloneNum,
 	    _DtTermViewGetUserFontListIndex((Widget )dtvw));
     write (fd, bufr, strlen(bufr));
+    SaveAppearance(dtvw, cloneNum, fd);
 
     /* get the current widget values... */
     ac = 0;
@@ -1942,9 +2078,13 @@ RestoreTerm(
     if(XrmQGetResource (db, xrm_name, xrm_name, &rep_type, &value) == True)
         {(void) XtSetArg(al[ac], DtNscrollBar, False);	ac++;}
 
-    xrm_name[1] = XrmStringToQuark ("userFontListIndex");
-    if(XrmQGetResource (db, xrm_name, xrm_name, &rep_type, &value) == True) {
-	_DtTermViewSetUserFontListIndex((Widget )dtvw, atol(value.addr));
+    xrm_name[1] = XrmStringToQuark("bitmapFontName");
+    if (XrmQGetResource(db, xrm_name, xrm_name, &rep_type, &value)) {
+	SetSavedBitmap((Widget)dtvw, value.addr);
+    } else {
+	xrm_name[1] = XrmStringToQuark("userFontListIndex");
+	if (XrmQGetResource(db, xrm_name, xrm_name, &rep_type, &value))
+	    _DtTermViewSetUserFontListIndex((Widget)dtvw, atol(value.addr));
     }
 
     (void) XtSetValues((Widget)dtvw, al, ac);
@@ -1955,6 +2095,19 @@ RestoreTerm(
  *
  ****************/
     ac = 0;
+    xrm_name[1] = XrmStringToQuark("faceName");
+    if (XrmQGetResource(db, xrm_name, xrm_name, &rep_type, &value)) {
+	XtSetArg(al[ac], "faceName", value.addr); ac++;
+    }
+    xrm_name[1] = XrmStringToQuark("faceSize");
+    if (XrmQGetResource(db, xrm_name, xrm_name, &rep_type, &value)) {
+	long size = strtol(value.addr, NULL, 10);
+	XtSetArg(al[ac], "faceSize", (size >= 4 && size <= 72) ? size : 12); ac++;
+    }
+    xrm_name[1] = XrmStringToQuark("colorTheme");
+    if (XrmQGetResource(db, xrm_name, xrm_name, &rep_type, &value)) {
+	XtSetArg(al[ac], "colorTheme", value.addr); ac++;
+    }
     if(rows > 0) {
 	(void) XtSetArg(al[ac], DtNrows, rows); ac++;
     }

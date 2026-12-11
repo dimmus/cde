@@ -9,10 +9,6 @@ dtcalc_CPPFLAGS = $(CDE_CPPFLAGS) -DCDE_INSTALLATION_TOP=\"$(CDE_INSTALLATION_TO
 
 dtcalc_LDADD = $(LIBHELP) $(LIBSVC) $(XMLIB) $(XTLIB) $(X11LIB) $(MATHLIB)
 
-if SOLARIS
-dtcalc_LDADD += -lintl
-endif
-
 
 dtcalc_SOURCES = calctool.c ds_common.c ds_popup.c ds_widget.c		\
 		 ds_xlib.c functions.c help.c motif.c mp.c text.c text.h	\

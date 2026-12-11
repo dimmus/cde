@@ -45,13 +45,6 @@
     HAS_SETRESUID		os supports setresuid(2) - first choice
     HAS_SETEUID			os supports seteuid(2) - second choice
     HAS_SETREUID		os supports setreuid(2) - second choice
-    USE_STREAMS			use streams as opposed to ptys - first choice
-    USE_STREAMS_TTCOMPAT	use ttcompat streams mod
-    USE_STREAMS_BUFMOD		use bofmod streams mod
-    USE_PTYS			use ptys - second choice
-    USE_CSWIDTH			use the csWidth resource to initialize
-				multi-byte processing in ldterm
-    USE_SETCSMAP		use setcsmap() for multi-byte processing
     USE_SUN_WCWIDTH_PATCH	use SUN wcwidth() workaround
     USE_TIOCBREAK		use TIOCBREAK ioctl() to send RS232 break
     USE_TCSBRK			use TCBRK ioctl() to send RS232 break
@@ -79,14 +72,7 @@
 #ifdef	sun
 # define XOR_CAPS_LOCK		/* xor caps lock and shift	*/
 # define USE_SRIOCSREDIR	/* use SRIOCSREDIR ioctl for -C	*/
-# define USE_STREAMS		/* use streams			*/
-# define USE_STREAMS_TTCOMPAT	/* use ttcompat streams mod	*/
-# define USE_STREAMS_BUFMOD	/* use bofmod streams mod	*/
-# define USE_TCSENDBREAK	/* use tiocbreak()		*/
-# if (_XOPEN_VERSION == 3)
-#  define USE_SUN_WCWIDTH_PATCH
-#  define wcwidth(w)  sun_wcwidth(w)
-# endif /* (_XOPEN_VERSION == 3) */
+# define USE_TCSENDBREAK		/* use tiocbreak()		*/
 #endif /* SUN */
 
 #ifdef	IBM_ARCHITECTURE
@@ -94,8 +80,6 @@
 # define USE_TIOCCONS		/* use tioccons for -C		*/
 # define HAS_SETEUID		/* seteuid available		*/
 # define HAS_SETREUID		/* setreuid available		*/
-# define USE_PTYS		/* use ptys			*/
-# define USE_SETCSMAP		/* use setcsmap() for multi-byte*/
 # define USE_TCSENDBREAK	/* use tiocbreak()		*/
 #endif /* IBM_ARCHITECTURE */
 

@@ -54,7 +54,7 @@
 
 #include <sys/resource.h>
 #include <unistd.h>
-#if defined(sgi) || defined(CSRG_BASED)
+#if defined(CSRG_BASED)
 #include <getopt.h>
 #endif
 #include "../../../../programs/dtlogin/startup-trace.h"

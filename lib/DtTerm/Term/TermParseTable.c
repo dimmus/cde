@@ -43,6 +43,7 @@
 #include "TermParseTableP.h"
 
 static StateTableRec stateStart;
+static StateTableRec statePercent;
 
 /* This is our basic pre-parse table
  */
@@ -62,14 +63,6 @@ pre_parse_table[] =
   { 0x0D, 0x0D, NULL,	_DtTermPrimParseCR,  /* carriage return   */ },
   { 0x0E, 0x0F, NULL,	_DtTermParseFontShift, /* font shift in/out */ },
   { 0x1B, 0x1B, &_DtTermStateEscape, _DtTermClearParam, /*   Esc        */ },
-  { 0x84, 0x84, &stateStart,_DtTermIndex,     /* Index                 */ },
-  { 0x85, 0x85, &stateStart,_DtTermNextLine,  /* Next Line             */ },
-  { 0x88, 0x88, &stateStart,_DtTermTabSet,    /* Horizontal Tab Set    */ },
-  { 0x8D, 0x8D, &stateStart,_DtTermReverseIndex, /* Reverse Index      */ },
-  { 0x8E, 0x8E, &stateStart,_DtTermSingleShiftG2,/* Single Shift G2    */ },
-  { 0x8F, 0x8F, &stateStart,_DtTermSingleShiftG3, /* Single Shift G3   */ },
-  { 0x90, 0x90, &_DtTermStateP,  _DtTermPrimParserNextState, /* DCS     */ },
-  { 0x9B, 0x9B, &_DtTermStateLeftBracket, _DtTermClearParam,/*CSI*/ },
   { 0x00, 0xFF, NULL,	NULL,		    /* end of table */ },
 };
 
@@ -120,22 +113,28 @@ escape_table[] =
   {    '}', '}', &stateStart,    _DtTermInvokeG2,  /* Select G2 character set */ },
   {    '~', '~', &_DtTermStateTilda, _DtTermPrimParserNextState,  /* Invoke G1*/ },
   {    ' ', ' ', &_DtTermStateC1, _DtTermPrimParserNextState,/* set C1 control*/ },
+  {    '%', '%', &statePercent, _DtTermPrimParserNextState, /* coding system */ },
   { 0x00, 0xFF, &stateStart, _DtTermPrimParserNextState  /* end of table */ },
 };
 StateTableRec _DtTermStateEscape = {False, escape_table, pre_parse_table};
 
 
-/*
-** this is the table used when an escape sp has been seen
-*/
+/* ESC SP F/G are consumed, but cannot change seven-bit protocol mode. */
 static StateEntryRec
 set_c1_table[] =
 {
- {  'F', 'F', &stateStart,    _DtTermS7C1T, /* Select 7-bit C1 Control */ },
- {  'G', 'G', &stateStart,    _DtTermS8C1T, /* Select 8-bit C1 Control */ },
+ {  'F', 'G', &stateStart,    _DtTermPrimParserNextState, },
  {  0x00, 0xFF, &stateStart,    _DtTermPrintState ,    /* end of table  */ },
 };
 StateTableRec _DtTermStateC1      = {False, set_c1_table, pre_parse_table};
+
+/* Consume ESC % coding-system designators without switching from UTF-8. */
+static StateEntryRec percent_table[] =
+{
+ {  0x20, 0x2F, &statePercent, _DtTermPrimParserNextState, },
+ {  0x00, 0xFF, &stateStart, _DtTermPrimParserNextState, },
+};
+static StateTableRec statePercent = {False, percent_table, pre_parse_table};
 
 /*
 ** this is the table used when an escape # been seen
@@ -265,7 +264,7 @@ StateTableRec _DtTermStateGetIconFile  = {False, get_file_table};
 static StateEntryRec
 get_stringBS_table[] =
 {
- {  '\\', '\\', &stateStart, _DtTermPrimParserNextState,/*valid terminator*/ },
+ {  '\\', '\\', &stateStart, _DtTermChangeTextParam,/* ST */ },
  {  0x07, 0x07, &stateStart, _DtTermChangeTextParam,/*new Icon,Title,etc*/ },
  {  0x00, 0xFF, &_DtTermStateGetString, _DtTermSaveChar,   /* text*/ },
 };
@@ -420,7 +419,6 @@ static StateEntryRec
 uparrow_table[] =
 {
  {  0x1B, 0x1B,&_DtTermStateUA_BS , _DtTermPrimParserNextState, /* Esc */ },
- {  0x9C, 0x9C, &stateStart, _DtTermPrimParserNextState,        /* ST  */ },
  {  0x00, 0xFF, &_DtTermStateUpArrow,   _DtTermPrimParserNextState  },
 };
 StateTableRec _DtTermStateUpArrow  = {False, uparrow_table};
@@ -443,7 +441,6 @@ static StateEntryRec
 underscore_table[] =
 {
  {  0x1B, 0x1B,&_DtTermStateUS_BS , _DtTermPrimParserNextState, /* Esc */ },
- {  0x9C, 0x9C, &stateStart, _DtTermPrimParserNextState,  /* ST */ },
  {  0x00, 0xFF, &_DtTermStateUnderscore,  _DtTermPrimParserNextState  },
 };
 StateTableRec _DtTermStateUnderscore  = {False, underscore_table};
@@ -499,7 +496,6 @@ user_key_string_table[] =
  {  'A','F', &_DtTermStateUserKeyString, _DtTermParseHexDigit, /*hex digit*/ },
  {  ';',  ';', &_DtTermStateUserKey,     _DtTermParseUserKeyLoad,/*load string*/ },
  {  0x1B, 0x1B, &_DtTermStateIsNextBS_SK, _DtTermPrimParserNextState,/*Esc*/ },
- {  0x9C, 0x9C, &stateStart, _DtTermParseUserKeyLoadLast,  /* ST */ },
  {  0x00, 0xFF, &stateStart   ,      _DtTermPrintState   /* end of table */ },
 };
 StateTableRec _DtTermStateUserKeyString  = {False, user_key_string_table};
@@ -513,7 +509,6 @@ softkey_table[] =
  {  '0',  '9', &_DtTermStateUserKey,     _DtTermEnterNum,     /* enter number */ },
  {  '/', '/',&_DtTermStateUserKeyString,_DtTermPrimParserNextState,/*store key*/ },
  {  0x1B, 0x1B, &_DtTermStateIsNextBS_SK, _DtTermPrimParserNextState,/*Esc*/ },
- {  0x9C, 0x9C, &stateStart, _DtTermParseUserKeyLoadLast,  /* ST */ },
  {  0x00, 0xFF, &stateStart   ,      _DtTermPrintState   /* end of table */ },
 };
 StateTableRec _DtTermStateUserKey  = {False, softkey_table};
@@ -539,7 +534,6 @@ dl_char_table[] =
  {  '\\', '\\',&stateStart,  _DtTermLoadCharSet ,        /* ST  */ },
  {  0x20,0x7E, &_DtTermStateDLCharSet, _DtTermPrimParserNextState,/* text */ },
  {  0x1B, 0x1B,&_DtTermStateIsNextBS_DL,_DtTermPrimParserNextState,/*end?*/ },
- {  0x9C, 0x9C, &stateStart, _DtTermLoadCharSet,  /* C1 string terminator*/ },
  {  0x00, 0xFF, &stateStart   ,      _DtTermPrintState   /* end of table */ },
 };
 StateTableRec _DtTermStateDLCharSet  = {False, dl_char_table};

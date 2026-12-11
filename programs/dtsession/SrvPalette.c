@@ -69,11 +69,7 @@ static char rcsid[] =
 #include "SrvFile_io.h"
 #include "SrvPalette.h"
 
-#ifdef sun
-#include "OWsync.h"
-#else
 #include <Dt/DtP.h>
-#endif
 
 #define DEFAULT   4
 #define SRVBUFSIZE              1024
@@ -278,11 +274,6 @@ InitializeDtcolor(
     if (!pColorSrvRsrc.WriteXrdbColors)
 	return(0);
 
-#ifdef sun
-    OWsyncColorResources(dpy, colorSrv.TypeOfMonitor[0],
-			colorSrv.pCurrentPalette[0]->color);
-    OWsyncLocaleResources(dpy);
-#else
    /* Set the *background: resource
        What gets set depends on what type of monitor */
      /* For XmCO_HIGH_COLOR the default primary colorset is 4, else 1 */
@@ -317,7 +308,6 @@ InitializeDtcolor(
     }
     /* go merge the xrdb_string into the xrdb */
     _DtAddToResource(dpy, xrdb_string);
-#endif
 
     _DtCacheProperties(dpy, XtWindow(shell[0])) ;
 

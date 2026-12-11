@@ -59,46 +59,16 @@ LineDrawRenderFunction(
     XGCValues values;
     unsigned long valueMask;
     LineDrawFont lineDrawFont = (LineDrawFont) font->fontInfo;
-    unsigned char *string;
+    const wchar_t *cells = (const wchar_t *) rawString;
+    unsigned char *string = (unsigned char *) XtMalloc(len);
+    int i;
 
-    if (tpd->mbCurMax > 1) {
-	/* we have a string of wide chars that need to be converted to
-	 * chars...
-	 */
-	wchar_t			 *wPtr;
-	unsigned char		 *ptr;
-	int			  i1;
-	unsigned char		  mbChar[MB_LEN_MAX];
+    /* DEC glyph indices are ASCII; other cells (including continuations)
+     * are blank, but still take their one column in the grid. */
+    for (i = 0; i < len; i++) {
+	unsigned long code = (unsigned long) cells[i];
 
-	/* we will need to convert 2 column characters to 2 spaces in
-	 * order to preserve character positions...
-	 */
-	string = (unsigned char *) XtMalloc(2 * len);
-	for (ptr = string, wPtr = (wchar_t *) rawString, i1 = 0; i1 < len;
-		i1++, wPtr++) {
-	    switch (wcwidth(*wPtr)) {
-	    case 1:
-		if (wctomb((char *) mbChar, *wPtr) == 1) {
-		    *ptr++ = *mbChar;
-		} else {
-		    *ptr++ = ' ';
-		}
-		break;
-
-	    case 2:
-		*ptr++ = ' ';
-		*ptr++ = ' ';
-		break;
-
-	    default:
-		*ptr++ = ' ';
-		break;
-	    }
-	}
-
-	len = ptr - string;
-    } else {
-	string = rawString;
+	string[i] = code < 0x80 ? (unsigned char) code : ' ';
     }
 
     /* set the renderGC... */
@@ -188,9 +158,7 @@ LineDrawRenderFunction(
 		y + tpd->cellHeight - 1);	/* Y2			*/
     }
 
-    if (rawString != string) {
-	(void) XtFree((char *) string);
-    }
+    XtFree((char *) string);
 }
 
 static void

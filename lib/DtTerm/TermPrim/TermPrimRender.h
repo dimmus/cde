@@ -51,6 +51,7 @@ extern void _DtTermPrimDestroyFont(
     TermFont		  font
 );
 
+extern Boolean _DtTermPrimXftAvailable(Widget w);
 extern void _DtTermPrimBell(Widget w);
 extern void _DtTermPrimBellDestroy(Widget w);
 extern void _termSetRenderFont(Widget w, TermFont *termFont);

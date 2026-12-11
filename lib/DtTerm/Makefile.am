@@ -3,6 +3,7 @@ MAINTAINERCLEANFILES = Makefile.in
 include $(top_srcdir)/build-aux/cde-libs.am
 
 SUBDIRS = util TermPrim Term TermView
+EXTRA_DIST = COPYING.xterm
 
 lib_LTLIBRARIES = libDtTerm.la
 
@@ -10,7 +11,11 @@ libDtTerm_la_SOURCES =
 
 libDtTerm_la_LIBADD = Term/libTerm.la TermPrim/libTermPrim.la \
 		       TermView/libTermView.la $(LIBHELP) $(LIBSVC) \
-		       $(XMLIB) $(XTLIB) $(X11LIB)
+			       $(XMLIB) $(XTLIB) $(X11LIB)
+
+if DTTERM_XFT
+libDtTerm_la_LIBADD += $(DTTERM_XFT_LIBS)
+endif
 
 if OPENBSD
 libDtTerm_la_LIBADD += -lutil
@@ -18,10 +23,6 @@ endif
 
 if FREEBSD
 libDtTerm_la_LIBADD += -lutil
-endif
-
-if SOLARIS
-libDtTerm_la_LIBADD += -lgen
 endif
 
 if HAS_UTEMPTER_LIBRARY

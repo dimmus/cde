@@ -72,6 +72,14 @@ typedef struct _TermFontRec {
     XtPointer			fontInfo;
 } TermFontRec;
 
+extern Boolean _DtTermPrimXftSetFont(Widget w);
+extern void _DtTermPrimXftDestroy(Widget w);
+extern Boolean _DtTermPrimXftGetMetrics(Widget w, int *width, int *height,
+	int *ascent);
+extern Boolean _DtTermPrimXftRender(Widget w, TermFont font, Pixel fg,
+	Pixel bg, unsigned long flags, int x, int y, const void *cells,
+	int columns);
+
 /* return a buffer big enough for the characters a buffer insert of
  * numChars characters can push off the end of a line (or two).  It is
  * owned by the widget and reused...

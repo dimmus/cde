@@ -149,10 +149,6 @@ static  WXmToggleButton	        f_print_hierarchy;
 
 static Boolean print_hierarchy;  // keep track of hierarchy vs section
 
-#if 0 && defined(PRINTING_SUPPORTED)
-static void PrintEverything(AppPrintData *p);
-static void PrintOneUASCommon(UAS_Pointer<UAS_Common> &doc, Widget pshell, int *cur_pageP);
-#endif  /* PRINTING_SUPPORTED */
 
 PrintPanelAgent::PrintPanelAgent()
 {
@@ -433,23 +429,6 @@ PdmNotifyCB(Widget pr_shell, XtPointer client_data, XtPointer call_data)
 {
     RCS_DEBUG("PdmNotifyCB called.\n");   
 
-#if 0 && defined(PRINTING_SUPPORTED)
-    char *msg;
-
-    XmPrintShellCallbackStruct* pr_cbs = 
-	(XmPrintShellCallbackStruct*) call_data;
-    
-    if ((pr_cbs->reason == XmCR_PDM_NONE) ||
-	(pr_cbs->reason == XmCR_PDM_START_ERROR) ||
-	(pr_cbs->reason == XmCR_PDM_START_VXAUTH) ||
-	(pr_cbs->reason == XmCR_PDM_START_PXAUTH))
-    {
-	msg = MCATGETS(Set_PrintPanelAgent, 12, "Print Dialog Manager error - setup failed.");
-	message_mgr().error_dialog(msg);
-    }
- 
-    RCS_DEBUG("PdmNotifyCB exiting.\n");   
-#endif  /* PRINTING_SUPPORTED */
 }
 
 /*
@@ -467,48 +446,6 @@ CreatePrintShell(Widget widget, AppPrintData* p)
 {
     RCS_DEBUG("CreatePrintShell called.\n");   
 
-#if 0 && defined(PRINTING_SUPPORTED)
-    char buf[BUFSIZ];
-
-    /*
-     * create a print_shell if none available.  the print dialog callback
-     * always provides valid printer context and print display initialized: 
-     * XpInitContext called, attributes set.
-     */
-    if (!p->f_print_shell) {
-	
-	p->f_print_shell = XmPrintSetup(widget, 
-					XpGetScreenOfContext(p->f_print_data->print_display,
-							     p->f_print_data->print_context),
-					(char*)"PrintShell", NULL, 0);
-
-
-	//  set the global variable to this value so that the create_ui function in 
-	//  NodePrintAgent will know what to parent it's form to
-	f_print_shell = p->f_print_shell;
-
-	//  set the print display in the window manager so the fontcache can connect
-	//  to the correct display
-	window_system().setPrintDisplay(f_print_shell);
-	
-	// XtAddCallback(p->f_print_shell, XmNpageSetupCallback, PageSetupCB, (XtPointer)p);
-	XtAddCallback(p->f_print_shell, XmNpdmNotificationCallback, PdmNotifyCB, (XtPointer)p);
-	
-	// set default print medium if specified on command line
-	
-	if (window_system().videoShell()->paper_size != NULL) {
-	    snprintf(buf, sizeof(buf), "*default-medium: %s\n",
-			window_system().videoShell()->paper_size);
-	    XpSetAttributes(
-		p->f_print_data->print_display, 
-		p->f_print_data->print_context, 
-		XPDocAttr, 
-		buf, 
-		XPAttrMerge);
-	}
-
-    }
-#endif  /* PRINTING_SUPPORTED */
     RCS_DEBUG("CreatePrintShell exiting.\n");   
 
 }
@@ -527,35 +464,6 @@ PrintSetupCB(Widget print_dialog, XtPointer client_data, XtPointer call_data)
 {
     RCS_DEBUG("PrintSetupCB called.\n");   
 
-#if 0 && defined(PRINTING_SUPPORTED)
-    char *msg;
-
-    AppPrintData *p = (AppPrintData*)client_data;
-    DtPrintSetupCallbackStruct *pbs = (DtPrintSetupCallbackStruct*)call_data;
-
-    // copy the setup data into our space 
-
-    if (p->f_print_data->print_display != NULL)
-	DtPrintFreeSetupData(p->f_print_data);
-    DtPrintCopySetupData(p->f_print_data, pbs->print_data);
-
-    // create a print shell if not already done 
-
-    CreatePrintShell(print_dialog, p);
-
-    // pop up the PDM 
-    if (XmPrintPopupPDM(p->f_print_shell, print_dialog) 
-	!= XmPDM_NOTIFY_SUCCESS) {
-	/* post a message error dialog */
-	msg = MCATGETS(Set_PrintPanelAgent, 6, "Unable to display the Print Dialog Manager");
-	message_mgr().error_dialog(msg);
-	RCS_DEBUG("XmPrintPopupPDM failed\n");
-    }	
-
-    // Free the setup data - use fresh data when Print button pressed.
-    DtPrintFreeSetupData(p->f_print_data);
-
-#endif  /* PRINTING_SUPPORTED */
     RCS_DEBUG("PrintSetupCB exiting.\n");   
 }
 
@@ -784,37 +692,6 @@ QuickPrintCB(Widget pr_button, XtPointer client_data, XtPointer call_data)
  *     App-specific print data holder allocate function.
  *
  */
-#if 0 && defined(PRINTING_SUPPORTED)
-void 
-FinishPrintToFile(Display *display,
-		  XPGetDocStatus status,
-		  XPointer client_data)
-{
-    char *msg;
-
-    RCS_DEBUG("FinishPrintToFile called.\n");   
-
-
-    if (status != XPGetDocFinished) {
-
-	msg = MCATGETS(Set_PrintPanelAgent, 8, "Error printing to file");
-	message_mgr().error_dialog(msg);
-
-	RCS_DEBUG("Something went wrong with XmPrintToFile...\n");
-    }
-    else {
-
-	msg = MCATGETS(Set_PrintPanelAgent, 9, "Print to file completed.");
-	message_mgr().info_dialog(msg);
-
-	RCS_DEBUG("XmPrintToFile completed OK\n");
-    }
-    RCS_DEBUG("FinishPrintToFile exiting.\n");   
-
-    return;
-
-}
-#endif /* PRINTING_SUPPORTED */
 
 /*
  * ------------------------------------------------------------------------
@@ -829,221 +706,13 @@ FinishPrintToFile(Display *display,
 void 
 DoPrint(Widget widget, AppPrintData * p) 
 {
-#if 0 && defined(PRINTING_SUPPORTED)
-    int save_data = XPSpool;
-    char *msg;
-
-    xList<UAS_Pointer<UAS_Common> > &print_list = *(p->f_print_list);
-    Xassert (print_list.length() > 0);    
-
-#endif  /* PRINTING_SUPPORTED */
 
     RCS_DEBUG("DoPrint called.\n");   
 
-#if 0 && defined(PRINTING_SUPPORTED)
-    // create print shell, if not done yet 
-    CreatePrintShell(widget, p);
-
-    if (p->f_print_data->destination == DtPRINT_TO_FILE)
-    {
-	save_data = XPGetData;
-    }
-
-    // start job must precede XpGetDocumentData in XmPrintToFile 
-
-    XpStartJob(XtDisplay(p->f_print_shell), save_data);  
-
-    // maintain the sequence
-    // between startjob and getdocument 
-
-    XFlush(XtDisplay(p->f_print_shell));  
-
-    // setup print to file 
-
-    if (p->f_print_data->destination == DtPRINT_TO_FILE)
-    {
-        if (!XmPrintToFile(XtDisplay(p->f_print_shell), 
-			   p->f_print_data->dest_info, 
-			   (XPFinishProc)FinishPrintToFile, 
-			   NULL))
-	{
-	    // Add real error message here.
-	    // printf("XmPrintToFile: Unable to print to file %s\n",
-	    //        p->print_data->dest_info);
-	    
-	    XpCancelJob(XtDisplay(p->f_print_shell), False);
-	    
-	    // we can go back to the event loop as if we had never printed
-	    return;
-	}
-    }
-    
-    if (!(window_system().videoShell()->silent)) {
-
-	XtRealizeWidget(p->f_print_shell);
-	XtPopup(p->f_print_shell, XtGrabNone);
-    }
-
-    PrintEverything(p);
-
-    XpEndJob(XtDisplay(p->f_print_shell));
-
-    // synch the print display (i am hoping this will get
-    // the xlib error handler called, if need be
-
-    XSync(XtDisplay(p->f_print_shell), False);
-
-    // if a print server error occurred then notify the user
-
-    if (print_server_error) {
-
-	print_server_error = False; // reset for next time
-
-	// Post an error dialog 
-
-	msg = MCATGETS(Set_PrintPanelAgent,
-		      11, 
-		      "Print Job Failed.\n\nThe X Print Server is Temporarily Out of Resources.");
-	message_mgr().error_dialog(msg);
-	
-    }
-
-    if (!(window_system().videoShell()->silent)) {
-	XtPopdown(p->f_print_shell);
-    }
-
-    // if we are in print only mode flush the output
-    // buffer to force the print and then exit
-
-    if (window_system().videoShell()->print_only) {
-
-	XSync(XtDisplay(p->f_print_shell), False);
-
-	// call this function to avoid invoking destructors
-	_exit(0);
-    }
-
-    //  have the print manager destroy the print agent
-    //  used to print this job
-
-    print_mgr().destroy_agent();
-
-    // destroy print shell as well
-    
-    if (p->f_print_shell)
-    {
-        XtDestroyWidget(p->f_print_shell);
-        p->f_print_shell = (Widget)NULL ;
-	f_print_shell = (Widget)NULL ;
-
-    }
-
-#endif  /* PRINTING_SUPPORTED */
     RCS_DEBUG("DoPrint exiting.\n");   
 
 }
 
-#if 0 && defined(PRINTING_SUPPORTED)
-/*
- * ------------------------------------------------------------------------
- * Name: PrintEverything
- *
- * Description:
- *
- *     Called when the print shell receives the XP events. Contains the 
- *     logic for printing all topics.
- *
- */
-static void 
-PrintEverything(AppPrintData *p)
-{
-    int cur_page = 0;
-    
-    RCS_DEBUG("PrintEverything called.\n");
-
-    xList<UAS_Pointer<UAS_Common> > &print_list = *(p->f_print_list);
-    Xassert (print_list.length() > 0);
-
-    l_AppPrintData = p;
-    Widget pshell = p->f_print_shell;
-
-    List_Iterator<UAS_Pointer<UAS_Common> > l (print_list);
-
-    while (l)
-    {
-	PrintOneUASCommon(l.item(), pshell, &cur_page);
-	l++;
-    }
-
-    RCS_DEBUG("PrintEverything exiting.\n");
-}
-
-static void
-PrintOneUASCommon(UAS_Pointer<UAS_Common> &doc, Widget pshell, int *cur_pageP)
-{
-    Arg	args[15];
-    int n;
-    XmString label;
-    char buf[BUFSIZ];
-
-    // Retrieve the topic from the doc
-    // The retrieve function will send a UAS_DocumentRetrievedMsg to the
-    // print manager which will render the canvas with the appropriate topic
-
-    doc->retrieve((void *)1);
-
-    // set print orientation to either landscape or portrait (if set)
-
-#if 0 && defined(PRINTING_SUPPORTED)
-    if (f_printOrientation != NULL) {
-	snprintf(buf, sizeof(buf),
-			"*content-orientation: %s\n", f_printOrientation);
-	XpSetAttributes(XtDisplay(pshell), XpGetContext(XtDisplay(pshell)),
-			XPPageAttr, buf, XPAttrMerge);
-    }
-#endif /* PRINTING_SUPPORTED */
-    
-    for (gHelpDisplayArea->firstVisible = gHelpDisplayArea->nextNonVisible = 0;
-	 gHelpDisplayArea->nextNonVisible >= 0;
-	 gHelpDisplayArea->firstVisible = gHelpDisplayArea->nextNonVisible + 1)
-    {
-	(*cur_pageP)++;
-
-#if 0 && defined(PRINTING_SUPPORTED)
-	XpStartPage(XtDisplay(pshell), XtWindow(pshell));
-#endif /* PRINTING_SUPPORTED */
-
-	snprintf(buf, sizeof(buf), "%d", *cur_pageP);
-	label = XmStringCreateLocalized(buf);
-
-	n = 0;
-	XtSetArg(args[n], XmNlabelString, label); n++;
-	XtSetValues(footer_page_no, args, n);
-	XmStringFree(label);
-
-	// Process exposures so label is updated.
-	XmUpdateDisplay(footer_page_no);
-
-	// _DtHelpCleanAndDrawWholeCanvas((XtPointer)gHelpDisplayArea);
-
-#if 0 && defined(PRINTING_SUPPORTED)
-	XpEndPage(XtDisplay(pshell));
-#endif /* PRINTING_SUPPORTED */
-    }
-
-    // Print chidren if appropriate
-    if (print_hierarchy)
-    {
-	unsigned int i;
-	UAS_List<UAS_Common> kids = doc->children();
-
-	for (i = 0; i < kids.length(); i++)
-	{
-	    PrintOneUASCommon(kids[i], pshell, cur_pageP);
-	}
-    }
-}
-#endif  /* PRINTING_SUPPORTED */
 
 /*
  * ------------------------------------------------------------------------

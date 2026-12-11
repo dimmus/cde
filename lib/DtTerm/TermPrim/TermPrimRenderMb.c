@@ -51,21 +51,6 @@
 #include <limits.h>
 #include <wchar.h>
 
-/*
-** a buffer for at least n characters, for drawing the characters of a
-** chunk of cells that has 2 column characters in it...
-*/
-static wchar_t *
-getRenderChars(struct termData *tpd, int n)
-{
-    if (tpd->renderCharsLen < n) {
-	tpd->renderChars = (wchar_t *) XtRealloc((char *) tpd->renderChars,
-		n * sizeof(wchar_t));
-	tpd->renderCharsLen = n;
-    }
-    return(tpd->renderChars);
-}
-
 void
 _DtTermPrimRefreshTextWc(Widget w, short startColumn, short startRow,
 	short endColumn, short endRow)
@@ -74,15 +59,12 @@ _DtTermPrimRefreshTextWc(Widget w, short startColumn, short startRow,
     struct termData *tpd = tw->term.tpd;
     TermBuffer tBuffer = tpd->termBuffer;
     short lineWidth;
-    short chunkLineWidth;
     wchar_t *linePtr;
-    wchar_t *wc;
     short chunkStartColumn;
     short chunkWidth;
     short thisStartColumn = 0;
     short thisEndColumn = 0;
     enhValues enhancements;
-    int i1;
     int lineNum;
     unsigned long valueMask;
     GC gc;
@@ -93,10 +75,7 @@ _DtTermPrimRefreshTextWc(Widget w, short startColumn, short startRow,
     Pixel tmpPixel;
     XmTextPosition  begin, end;
     TermCharInfoRec startCharInfo;
-    wchar_t *lineEnd = NULL;	/* end of the cells of the line */
-    wchar_t *renderChars;	/* the characters of a chunk to draw */
-    int renderLen;
-    Boolean compact;
+    wchar_t *lineEnd = NULL;
     
     DebugF('t', 0, fprintf(stderr, ">>_DtTermPrimRefreshTextWc() starting\n"));
     DebugF('t', 0, fprintf(stderr,
@@ -223,64 +202,32 @@ _DtTermPrimRefreshTextWc(Widget w, short startColumn, short startRow,
 	    continue;
 	}
 
+	thisStartColumn = startColumn;
+	thisEndColumn = endColumn;
+	linePtr = lineEnd = NULL;
 	if (lineNum >= tpd->lastUsedRow) {
-	    /* we are pointing to empty screen space below the last used
-	     * line of the display...
-	     */
-	    lineWidth       = 0;
-	    linePtr         = (wchar_t) 0;
-	    thisStartColumn = startColumn;
-	    thisEndColumn   = endColumn;
-	} else if (lineNum < 0) {
-	    if ((tpd->useHistoryBuffer) &&
-		    (-lineNum <= tpd->lastUsedHistoryRow)) {
-		/* get a line out of the history buffer... */
-		lineWidth = _DtTermPrimBufferGetLineWidth(tpd->historyBuffer,
-			tpd->lastUsedHistoryRow + lineNum);
-		if ((startColumn < lineWidth) &&
-			_DtTermPrimGetCharacterInfo(tpd->historyBuffer,
-			tpd->lastUsedHistoryRow + lineNum,
-			startColumn, &startCharInfo)) {
-		    thisStartColumn = startCharInfo.startCol;
-		    lineEnd = startCharInfo.u.pwc - startCharInfo.startCol +
-			    lineWidth;
-		} else {
-		    /* past the last character in this line... */
-		    thisStartColumn = startColumn;
-		}
-
-		/* get the line width and a pointer to the data... */
-		thisEndColumn = endColumn;
-		lineWidth = MAX(0, MIN(thisEndColumn - thisStartColumn + 1,
-			lineWidth - startColumn));
-		linePtr = startCharInfo.u.pwc;
-	    } else {
-		/* we are above the history buffer.  Should not happen, but...
-		 */
-		lineWidth = 0;
-		linePtr = (wchar_t) 0;
-	    }
+	    /* empty screen space below the last used line... */
+	    lineWidth = 0;
 	} else {
-	    /* adjust startColumn to point to the first column for the
-	     * first character...
-	     */
-	    lineWidth = _DtTermPrimBufferGetLineWidth(tBuffer, lineNum); 
-	    if ((startColumn < lineWidth) &&
-		    _DtTermPrimGetCharacterInfo(tBuffer, lineNum, startColumn,
-		    &startCharInfo)) {
-		thisStartColumn = startCharInfo.startCol;
-		lineEnd = startCharInfo.u.pwc - startCharInfo.startCol +
-			lineWidth;
-	    } else {
-		/* past the last character in this line... */
-		thisStartColumn = startColumn;
-	    }
+	    TermBuffer buffer = tBuffer;
+	    int row = lineNum;
 
-	    /* get the line width and a pointer to the data... */
-	    thisEndColumn = endColumn;
-	    lineWidth = MAX(0, MIN(thisEndColumn - thisStartColumn + 1,
-		    lineWidth - thisStartColumn));
-	    linePtr = startCharInfo.u.pwc;
+	    if (lineNum < 0) {
+		buffer = tpd->historyBuffer;
+		row = tpd->lastUsedHistoryRow + lineNum;
+	    }
+	    if (buffer && row >= 0) {
+		lineWidth = _DtTermPrimBufferGetLineWidth(buffer, row);
+		if (startColumn < lineWidth &&
+			_DtTermPrimGetCharacterInfo(buffer, row, startColumn,
+			    &startCharInfo)) {
+		    thisStartColumn = startCharInfo.startCol;
+		    linePtr = startCharInfo.u.pwc;
+		    lineEnd = linePtr + lineWidth - thisStartColumn;
+		}
+	    }
+	    lineWidth = linePtr ? MIN(thisEndColumn - thisStartColumn + 1,
+		    lineEnd - linePtr) : 0;
 	}
 
 	chunkStartColumn = thisStartColumn;
@@ -324,44 +271,11 @@ _DtTermPrimRefreshTextWc(Widget w, short startColumn, short startRow,
 		inSelection = False;
 	    }
 
-	    /* walk through the linePtr and figure out how many
-	     * wide characters we need to render to fill out this
-	     * chunk, and if the end of this chunk is in the middle
-	     * of a wide character, bump the chunkWidth one column.
-	     */
-	    /* (the buffer is a cell array: a 2 column character is
-	     * followed by a TermCELL_CONT cell, which we don't draw)...
-	     */
-	    compact = False;
-	    renderLen = 0;
-	    for (chunkLineWidth = 0, wc = linePtr;
-		    chunkLineWidth < chunkWidth;
-		    chunkLineWidth += i1, wc += i1) {
-		i1 = ((wc + 1 < lineEnd) && (wc[1] == TermCELL_CONT)) ? 2 : 1;
-		if ((i1 == 2) && !compact) {
-		    /* the first 2 column character of the chunk: from here
-		     * on, collect the characters to draw...
-		     */
-		    compact = True;
-		    renderChars = getRenderChars(tpd, chunkWidth + 1);
-		    renderLen = wc - linePtr;
-		    (void) memcpy(renderChars, linePtr,
-			    renderLen * sizeof(wchar_t));
-		}
-		if (compact) {
-		    renderChars[renderLen++] = *wc;
-		}
-	    }
-	    if (!compact) {
-		/* no 2 column characters, draw the cells themselves... */
-		renderChars = linePtr;
-		renderLen = wc - linePtr;
-	    }
-	    /* adjust for a multi-column character that spans the line
-	     * boundary...
-	     */
-	    if (chunkLineWidth > chunkWidth) {
-		chunkWidth = chunkLineWidth;
+	    /* Render whole cells, extending an enhancement run that would
+	     * otherwise stop between the two cells of a wide character. */
+	    if (linePtr + chunkWidth < lineEnd &&
+		    linePtr[chunkWidth] == TermCELL_CONT) {
+		chunkWidth++;
 	    }
 	    /* set reasonable defaults for our render info... */
 	    enhInfo.fg = tw->primitive.foreground;
@@ -435,7 +349,11 @@ _DtTermPrimRefreshTextWc(Widget w, short startColumn, short startRow,
 			    tpd->cellHeight - 1);
 						/* Y2			*/
 		}
-	    } else {
+	    } else if (!(tpd->xft && _DtTermPrimXftRender(w, enhInfo.font,
+		    enhInfo.fg, enhInfo.bg, enhInfo.flags,
+		    chunkStartColumn * tpd->cellWidth + tpd->offsetX,
+		    startRow * tpd->cellHeight + tpd->offsetY,
+		    linePtr, chunkWidth))) {
 		(void) _DtTermPrimRenderText(
 		    w,				/* Widget		*/
 		    enhInfo.font,		/* TermFont		*/
@@ -446,12 +364,12 @@ _DtTermPrimRefreshTextWc(Widget w, short startColumn, short startRow,
 						/* x			*/
 		    startRow * tpd->cellHeight + tpd->offsetY,
 						/* y			*/
-		    (termChar *) renderChars,	/* string		*/
-		    renderLen);			/* width		*/
+		    (termChar *) linePtr,	/* cells		*/
+		    chunkWidth);		/* columns		*/
 	    }
 	    chunkStartColumn += chunkWidth;
 	    lineWidth -= chunkWidth;
-	    linePtr = wc;
+	    linePtr += chunkWidth;
 	}
 
 	/* clear any extra space in the line.  chunkStartColumn now points to
@@ -749,7 +667,7 @@ _DtTermPrimInsertTextWc
     insertCharCount = 0;
     insertCharWidth = 0;
 
-    /* the wcwidth() of each character, for us and for the buffer... */
+    /* Cache each cell width for the insertion and the buffer. */
     if (tpd->wcWidthsLen < wcBufLen) {
 	tpd->wcWidths = (signed char *) XtRealloc((char *) tpd->wcWidths,
 		wcBufLen);
@@ -758,14 +676,7 @@ _DtTermPrimInsertTextWc
     rawWidths = tpd->wcWidths;
 
     for (i = 0; (i < wcBufLen) && tpd->ptyInputId; i++) {
-	if (((unsigned long) wcBuffer[i]) - 0x20UL < 0x5fUL) {
-	    /* printable ASCII... */
-	    rawWidths[i] = 1;
-	    thisCharWidth = 1;
-	} else {
-	    rawWidths[i] = wcwidth(wcBuffer[i]);
-	    thisCharWidth = (rawWidths[i] > 1) ? 2 : 1;
-	}
+	thisCharWidth = rawWidths[i] = _DtTermPrimWcCellWidth(wcBuffer[i]);
 
 	/* the following code performs two functions.  If we are in
 	 * autowrap, it performs a sanity check on the insert position.

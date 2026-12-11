@@ -19,7 +19,7 @@ dtsession_SOURCES = SmMain.c SmHelp.c SmGlobals.c SmCommun.c		\
 	SmError.c SmProperty.c SmProtocol.c SmSave.c SmScreen.c		\
 	SmRestore.c SmUI.c SmWindow.c SmLock.c SrvPalette.c		\
 	SrvFile_io.c SmStrDefs.c SmConMgmt.c SmXSMP.c SmAuth.c		\
-	SmWatch.c SmProp.c SmDB.c SmResCache.c OWsync.h SmGlobals.h SmProperty.h	\
+	SmWatch.c SmProp.c SmDB.c SmResCache.c SmGlobals.h SmProperty.h	\
 	SmScreen.h SmXSMP.h SmAuth.h Sm.h SmProp.h SmUI.h		\
 	SrvFile_io.h SmCommun.h SmHelp.h SmProtocol.h SmWatch.h Srv.h	\
 	SmConMgmt.h SmHftRing.h SmResource.h SmWindow.h SrvPalette.h	\
@@ -29,11 +29,6 @@ dtsession_SOURCES = SmMain.c SmHelp.c SmGlobals.c SmCommun.c		\
 
 dtsession_LDADD = $(LIBHELP) $(LIBWIDGET) $(LIBSVC) $(LIBTT) $(LIBXIN) \
 	$(XMLIB) $(SMLIB) $(ICELIB) $(XTLIB) $(X11LIB) $(CRYPTLIB)
-
-if SOLARIS
-dtsession_SOURCES += OWsync.c
-dtsession_LDADD += -lelf
-endif
 
 if LINUX
 dtsession_CFLAGS += -DUSE_X11SSEXT
@@ -68,10 +63,6 @@ endif
 
 if FREEBSD
 LOCAL_CPP_DEFINES += -DFREEBSD -D__FreeBSD__
-endif
-
-if SOLARIS
-LOCAL_CPP_DEFINES += -Dsun
 endif
 
 if OPENBSD

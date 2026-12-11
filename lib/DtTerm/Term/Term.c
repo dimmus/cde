@@ -45,6 +45,7 @@
 #include "TermPrimRenderLineDraw.h"
 #include "TermPrimMessageCatI.h"
 #include "TermPrimSelectP.h"
+#include "TermPrimUtf8.h"
 
 
 static int TextInsertProc(Widget w, unsigned char *buffer, int length);
@@ -115,8 +116,25 @@ static XtActionsRec actionsList[] = {
 };
 
 /* the resource list for Term... */
+#define ANSI_COLOR_RESOURCE(n) \
+    { "color" #n, "Color" #n, XtRString, sizeof(String), \
+      XtOffsetOf(struct _DtTermRec, vt.colorOverrides[n]), XtRImmediate, NULL }
+
 static XtResource resources[] =
 {
+    {
+        DtNcolorTheme, DtCColorTheme, XtRString, sizeof(String),
+        XtOffsetOf(struct _DtTermRec, vt.colorTheme),
+        XtRImmediate, (XtPointer) "default"
+    },
+    ANSI_COLOR_RESOURCE(0), ANSI_COLOR_RESOURCE(1),
+    ANSI_COLOR_RESOURCE(2), ANSI_COLOR_RESOURCE(3),
+    ANSI_COLOR_RESOURCE(4), ANSI_COLOR_RESOURCE(5),
+    ANSI_COLOR_RESOURCE(6), ANSI_COLOR_RESOURCE(7),
+    ANSI_COLOR_RESOURCE(8), ANSI_COLOR_RESOURCE(9),
+    ANSI_COLOR_RESOURCE(10), ANSI_COLOR_RESOURCE(11),
+    ANSI_COLOR_RESOURCE(12), ANSI_COLOR_RESOURCE(13),
+    ANSI_COLOR_RESOURCE(14), ANSI_COLOR_RESOURCE(15),
     {
 	DtNsunFunctionKeys, DtCSunFunctionKeys, XmRBoolean, sizeof(Boolean),
 	XtOffsetOf(struct _DtTermRec, vt.sunFunctionKeys),
@@ -188,6 +206,7 @@ static XtResource resources[] =
     },
 #endif	/* DKS */
 };
+#undef ANSI_COLOR_RESOURCE
 
 
 /****************
@@ -800,6 +819,8 @@ SetValues(Widget cur_w, Widget ref_w, Widget w, ArgList args,
     DtTermWidget tw = (DtTermWidget) w;
     Boolean flag = False;	/* return value... */
 
+    if (_DtTermColorSetValues(cur_w, w, args, *num_args))
+	flag = True;
 
 #ifdef	DKS
     /* DKS: this needs to be done later...
@@ -813,8 +834,12 @@ SetValues(Widget cur_w, Widget ref_w, Widget w, ArgList args,
     }
 #endif	/* DKS */
 
-    if (tw->term.fontList != cur_tw->term.fontList) {
-	/* the font has been changed... */
+    if (tw->term.fontList != cur_tw->term.fontList ||
+	tw->term.boldFontList != cur_tw->term.boldFontList ||
+	tw->term.widthInc != cur_tw->term.widthInc ||
+	tw->term.heightInc != cur_tw->term.heightInc ||
+	tw->term.ascent != cur_tw->term.ascent) {
+	/* Keep the bitmap slots for fallback and fit DEC graphics to the grid. */
 
 	/* replace the base font...
 	 */
@@ -996,17 +1021,14 @@ TextInsertProc
     DtTermData		  td = tw->vt.td;
     int			  partialLen = 0;
     int			  holdFont;
-    int			  charLen = 1;
 
-    if (td->singleShiftPending) {
-	/* the single shift applies to one character, which may be more
-	 * than one byte long...
+    if (length > 0 && td->singleShiftPending) {
+	/* Single shift applies to one decoded character, or one malformed
+	 * byte rendered as a replacement character.
 	 */
-	if (tpd->mbCurMax > 1) {
-	    charLen = mblen((char *) buffer, MIN((int) MB_CUR_MAX, length));
-	    if (charLen < 1)
-		charLen = 1;
-	}
+	int charLen = _DtTermUtf8Decode(buffer, length, NULL);
+	if (charLen <= 0)
+	    charLen = 1;
 
 	/* save away the active GL font... */
 	holdFont = *td->GL;

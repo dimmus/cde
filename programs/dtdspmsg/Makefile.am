@@ -14,7 +14,3 @@ MsgCat.c: ${top_srcdir}/lib/DtSvc/DtUtil2/MsgCat.c
 dtdspmsg_LDADD =
 dtdspmsg_CFLAGS = $(CDE_CFLAGS) -DNO_XLIB
 
-if SOLARIS
-dtdspmsg_LDADD += -lgen
-endif
-

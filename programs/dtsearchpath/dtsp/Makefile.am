@@ -10,10 +10,6 @@ dtsearchpath_CPPFLAGS = $(CDE_CPPFLAGS) -I$(srcdir)/../libCliSrv $(DT_INCDIR) \
 	-DCDE_CONFIGURATION_TOP=\"$(CDE_CONFIGURATION_TOP)\" \
 	-DCDE_LOGFILES_TOP=\"$(CDE_LOGFILES_TOP)\"
 
-if SOLARIS
-dtsearchpath_CPPFLAGS += -DIOSTREAMSWORKS
-endif
-
 # It needs libtt (TTFile), and libtt needs Xt and X11 (it does not
 # record them itself), but nothing else of the desktop and X libraries;
 # linking them all made every run (one per login) load ~50 shared

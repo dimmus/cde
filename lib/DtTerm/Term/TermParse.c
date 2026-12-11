@@ -30,8 +30,6 @@
  * (c) Copyright 1996 Hitachi.						*
  */
 
-#include <wctype.h>
-
 #include "TermHeader.h"
 #include "TermPrimDebug.h"
 #include "TermPrimP.h"
@@ -41,7 +39,9 @@
 #include "TermData.h"
 #include "TermPrimBuffer.h"
 #include "TermPrimParserP.h"
+#include "TermPrimUtf8.h"
 #include "TermFunction.h"
+#include "TermColor.h"
 #include "TermBuffer.h"
 #include "TermFunctionKey.h"
 #include "TermParseTableP.h"
@@ -142,18 +142,21 @@ _DtTermParsePushNum(Widget w)
 void
 _DtTermSaveChar(Widget w)
 {
-  ParserContext context ;
-  wchar_t c;
-  context = GetParserContext(w) ;
+    ParserContext context = GetParserContext(w);
+    stringParameter *param = &context->stringParms[0];
+    uint32_t scalar;
+    int len = _DtTermUtf8Decode(context->inputChar, context->inputCharLen,
+	    &scalar);
 
-  mbtowc(&c,(char *)context->inputChar,MB_CUR_MAX);
-  if ( context->stringParms[0].length + context->inputCharLen <= STR_SIZE &&
-       iswprint(c) ) {
-      strncpy( (
-         (char *)&context->stringParms[0].str[context->stringParms[0].length]), 
-                (char *)context->inputChar, context->inputCharLen) ;
-   context->stringParms[0].length += context->inputCharLen ;
-  }
+    /* Preserve UTF-8 string payloads independently of LC_CTYPE. Control
+     * scalars are not string data, and the limit must not split a scalar.
+     */
+    if (len > 0 && scalar >= 0x20 && (scalar < 0x7f || scalar > 0x9f) &&
+	    param->length + len <= STR_SIZE) {
+	memcpy(param->str + param->length, context->inputChar, len);
+	param->length += len;
+	param->str[param->length] = '\0';
+    }
 }
 
 void
@@ -166,25 +169,12 @@ _DtTermPrintState(Widget w)
   _DtTermClearParam(w) ;
 }
 
-/* a utility for checking for S8C1TMode */
 static void
 sendEscSequence(Widget w, char *transmitString)
 {
-    DtTermWidget    tw  = (DtTermWidget)w;
-    DtTermData      td = tw->vt.td;
-
-    if ( td->S8C1TMode ) {
-           char *cbuf =malloc(strlen(transmitString)+1);
-           strcpy(cbuf,transmitString) ;
-           cbuf[1] = 0x9B ;
-           (void) _DtTermPrimSendInput(w, (unsigned char *) (cbuf+1),
-                strlen(cbuf+1));
-           free(cbuf) ;
-         }
-        else {
-           (void) _DtTermPrimSendInput(w, (unsigned char *) transmitString,
-                strlen(transmitString));
-        }
+    /* Terminal replies always use the seven-bit ESC form. */
+    (void) _DtTermPrimSendInput(w, (unsigned char *) transmitString,
+	    strlen(transmitString));
 }
 
 void 
@@ -320,6 +310,9 @@ _DtTermPModeSet(Widget w)   /*  DECSET CSI?ph */
            *  case 1001: ** Use hilite mouse tracking 
            *      break;
            */
+          case 2004: /* Bracketed paste (xterm charproc.c) */
+                  vtw->term.tpd->bracketedPaste = True;
+                  break;
       }
    }
 }
@@ -406,6 +399,9 @@ _DtTermPModeReset(Widget w)   /* DECRST CSI?pl */
            * case 1001: ** don't use hilite mouse tracking 
            *      break;
            */
+          case 2004: /* Bracketed paste (Off) */
+                  vtw->term.tpd->bracketedPaste = False;
+                  break;
       }
   }
 }
@@ -498,8 +494,13 @@ _DtTermEraseDisplay(Widget w)    /* ED CSIpJ */
   
   Debug('P', fprintf(stderr,">>In func _DtTermEraseDisplay\n")) ;
   context = GetParserContext(w) ;
-  KILLWRAP(vtw) ;
   STORELASTARG(context) ;
+  if (context->parms[1] == 3) {
+    /* Erasing saved lines must not cancel a pending wrap. */
+    _DtTermPrimClearScrollback(w);
+    return;
+  }
+  KILLWRAP(vtw) ;
   row = vtw->term.tpd->cursorRow;
   col = vtw->term.tpd->cursorColumn ;
 
@@ -867,20 +868,58 @@ _DtTermScrollingRegion(Widget w)   /* DECSTBM  CSIp;pr */
   }
 }
 
-void 
+void
 _DtTermCharAttributes(Widget w)   /* SGR CSIpm */
 {
-  ParserContext context ;
-  int cnt ;
-  Debug('P', fprintf(stderr,">>In func _DtTermCharAttributes\n")) ;
-  context = GetParserContext(w) ;
-  STORELASTARG(context) ;
-  if(PCOUNT(context)) {
-    for (cnt=1; cnt <= PCOUNT(context); cnt++)
-       _DtTermVideoEnhancement(w,context->parms[cnt]) ;
-   }
-  else
-   _DtTermVideoEnhancement(w,0) ;
+    ParserContext context = GetParserContext(w);
+    int count = PCOUNT(context);
+    int i;
+
+    Debug('P', fprintf(stderr, ">>In func _DtTermCharAttributes\n"));
+    if (count == 0) {
+        _DtTermVideoEnhancement(w, 0);
+        return;
+    }
+    if (count >= NUM_PARMS)
+        return;
+    STORELASTARG(context);
+
+    for (i = 1; i <= count; ++i) {
+        int op = context->parms[i];
+        if (op == 38 || op == 48) {
+            /* Semicolon grouping adapted from xterm charproc.c;
+             * see lib/DtTerm/COPYING.xterm. Do not replay the operands
+             * of a color group as separate SGR operations. */
+            int mode;
+            if (++i > count)
+                break;
+            mode = context->parms[i];
+            if (mode == 2) {
+                unsigned int r, g, b;
+                if (count - i < 3)
+                    break;
+                r = context->parms[++i];
+                g = context->parms[++i];
+                b = context->parms[++i];
+                if (r <= 255 && g <= 255 && b <= 255)
+                    _DtTermColorEnhancement(w, op == 48, TERM_PACK_RGB(r, g, b));
+            } else if (mode == 5) {
+                unsigned int index;
+                if (++i > count)
+                    break;
+                index = context->parms[i];
+                if (index <= 255)
+                    _DtTermColorEnhancement(w, op == 48,
+                            _DtTermColorFromIndex(index));
+            }
+        } else if (op >= 90 && op <= 97) {
+            _DtTermColorEnhancement(w, False, _DtTermColorFromIndex(op - 90 + 8));
+        } else if (op >= 100 && op <= 107) {
+            _DtTermColorEnhancement(w, True, _DtTermColorFromIndex(op - 100 + 8));
+        } else {
+            _DtTermVideoEnhancement(w, op);
+        }
+    }
 }
 
 void 
@@ -1103,49 +1142,17 @@ _DtTermNormalKeypad(Widget w) /* DECPNM ESC> */
   vtw->vt.td->applicationKPMode=False;
 }
 
-void 
-_DtTermS8C1T(Widget w)   /* S8C1T  ESCG  */
-{
-  DtTermWidget vtw = (DtTermWidget) w;
-  Debug('P', fprintf(stderr,">>In func _vt8CIT\n")) ;
-  vtw->vt.td->S8C1TMode=True;
-}
-
-void 
-_DtTermS7C1T(Widget w)   /* S7C1T  ESCF */
-{
-  DtTermWidget vtw = (DtTermWidget) w;
-  Debug('P', fprintf(stderr,">>In func _vt8CIT\n")) ;
-  vtw->vt.td->S8C1TMode=False;
-}
-
-void 
+void
 _DtTermSetCompatLevel(Widget w)   /* DECSCL CSI p;p"p (last p literal) */
 {
-  ParserContext context ;
-  DtTermWidget vtw = (DtTermWidget) w;
-  Debug('P', fprintf(stderr,">>In func _DtTermSetCompatLevel\n")) ;
-  context = GetParserContext(w) ;
-  STORELASTARG(context) ;
-  vtw->vt.td->compatLevel= 2;  /* assume vt200 mode */
-  switch ( PCOUNT(context) )  {
-      case 1: switch (context->parms[1]) {
-                 case 61:  vtw->vt.td->compatLevel= 1;
-                           vtw->vt.td->S8C1TMode=False;
-                           break;
-                 case 62:  vtw->vt.td->S8C1TMode=True;
-                           break;
-               }
-              break;
-      case 2: switch (context->parms[2]) {
-                 case 0: 
-                 case 2: vtw->vt.td->S8C1TMode=True;
-                         break;
-                 case 1:
-                         vtw->vt.td->S8C1TMode=False;
-                         break;
-               }
-    }
+    ParserContext context = GetParserContext(w);
+    DtTermWidget vtw = (DtTermWidget) w;
+
+    Debug('P', fprintf(stderr, ">>In func _DtTermSetCompatLevel\n"));
+    STORELASTARG(context);
+    /* Preserve conformance level selection, but ignore the C1 mode. */
+    vtw->vt.td->compatLevel =
+	(PCOUNT(context) == 1 && context->parms[1] == 61) ? 1 : 2;
 }
 
 void 

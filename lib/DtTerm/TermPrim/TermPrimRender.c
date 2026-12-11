@@ -39,6 +39,7 @@
 #include "TermPrimBufferP.h"
 #include "TermPrimRender.h"
 #include "TermPrimRenderP.h"
+#include "TermPrimUtf8.h"
 #include "TermPrimSelect.h"
 #include "TermPrimSelectP.h"
 #include "TermPrimMessageCatI.h"
@@ -711,7 +712,11 @@ _DtTermPrimRefreshText(Widget w, short startColumn, short startRow,
 			    tpd->cellHeight - 1);
 						/* Y2			*/
 		}
-	    } else {
+	    } else if (!(tpd->xft && _DtTermPrimXftRender(w, enhInfo.font,
+		    enhInfo.fg, enhInfo.bg, enhInfo.flags,
+		    chunkStartColumn * tpd->cellWidth + tpd->offsetX,
+		    startRow * tpd->cellHeight + tpd->offsetY,
+		    linePtr, chunkWidth))) {
 		(void) _DtTermPrimRenderText(
 		    w,				/* Widget		*/
 		    enhInfo.font,		/* TermFont		*/
@@ -1209,428 +1214,66 @@ _DtTermPrimRenderGetOverflowBuffer(Widget w, int numChars)
     return(tpd->overflowBuffer);
 }
 
-/*
-** Decode one UTF-8 character from s (n > 0 bytes available).  This
-** accepts exactly what glibc's UTF-8 locales accept: 1 to 6 byte forms
-** up to 0x7fffffff, with no overlong forms and no UTF-16 surrogates.
-** Returns the length of the character and stores it in *pwc, -1 if s
-** does not start with a valid character (the first byte should be
-** skipped), or -2 if the n bytes are a valid but incomplete prefix.
-*/
-static int
-utf8Decode(const unsigned char *s, int n, wchar_t *pwc)
-{
-    unsigned int c = s[0];
-    unsigned int v;
-    unsigned int min;
-    int need;
-    int k;
-
-    if (c < 0x80) {
-	*pwc = (wchar_t) c;
-	return(1);
-    }
-    if (c < 0xc2) {
-	/* continuation byte, or an always-overlong 2-byte lead... */
-	return(-1);
-    } else if (c < 0xe0) {
-	need = 2; v = c & 0x1f; min = 0x80;
-    } else if (c < 0xf0) {
-	need = 3; v = c & 0x0f; min = 0x800;
-    } else if (c < 0xf8) {
-	need = 4; v = c & 0x07; min = 0x10000;
-    } else if (c < 0xfc) {
-	need = 5; v = c & 0x03; min = 0x200000;
-    } else if (c < 0xfe) {
-	need = 6; v = c & 0x01; min = 0x4000000;
-    } else {
-	return(-1);
-    }
-
-    for (k = 1; k < need; k++) {
-	if (k >= n)
-	    return(-2);
-	if ((s[k] & 0xc0) != 0x80)
-	    return(-1);
-	v = (v << 6) | (s[k] & 0x3f);
-    }
-    if ((v < min) || ((v >= 0xd800) && (v <= 0xdfff)))
-	return(-1);
-    *pwc = (wchar_t) v;
-    return(need);
-}
-
-static short
-DoInsert(Widget w, unsigned char *buffer, int length, Boolean *wrapped)
-{
-    DtTermPrimitiveWidget tw = (DtTermPrimitiveWidget) w;    
-    struct termData *tpd = tw->term.tpd;
-    TermBuffer tBuffer = tpd->termBuffer;
-    short newWidth;
-
-    termChar *returnChars;
-    short returnCount;
-
-    /* before we insert any text, we need to insure that the cursor is on
-     * a valid buffer row...
-     */
-    if (tpd->topRow + tpd->cursorRow >= tpd->lastUsedRow) {
-	(void) _DtTermPrimFillScreenGap(w);
-    }
-
-    /* insert the text... */
-    returnChars = _DtTermPrimRenderGetOverflowBuffer(w, length);
-    newWidth = _DtTermPrimBufferInsert(tBuffer,	/* TermBuffer		*/
-	    tpd->topRow + tpd->cursorRow,		/* row			*/
-	    tpd->cursorColumn,			/* column		*/
-	    (termChar *) buffer,		/* newChars		*/
-	    length,				/* numChars		*/
-	    tpd->insertCharMode != DtTERM_INSERT_CHAR_OFF,
-						/* insert flag		*/
-	    &returnChars,			/* return char ptr	*/
-	    &returnCount);			/* return count ptr	*/
-
-    if ((tpd->insertCharMode != DtTERM_INSERT_CHAR_ON_WRAP) || (returnCount <= 0)) {
-	return(newWidth);
-    }
-
-    /* we are in insert char mode with wrap and we wrapped text off of
-     * the line...
-     */
-    *wrapped = True;
-
-    /* wrap the inserted characters into the following line... */
-    if (tpd->topRow + tpd->cursorRow + 1 >= tpd->lastUsedRow) {
-	/* fake cursorRow... */
-	(void) tpd->cursorRow++;
-	(void) _DtTermPrimFillScreenGap(w);
-	(void) tpd->cursorRow--;
-    }
-
-    /* we will allocate a temporary buffer so we don't have to worry
-     * about _DtTermPrimBufferInsert tromping over its overflow buffer...
-     */
-    length = returnCount;
-    buffer = (unsigned char *) XtMalloc(length);
-    (void) memcpy(buffer, returnChars, length);
-
-    /* insert the text into the next line... */
-    newWidth = _DtTermPrimBufferInsert(tBuffer,	/* TermBuffer		*/
-	    tpd->topRow + tpd->cursorRow + 1,
-					/* row			*/
-	    0,				/* column		*/
-	    (termChar *) buffer,	/* newChars		*/
-	    length,			/* numChars		*/
-	    tpd->insertCharMode != DtTERM_INSERT_CHAR_OFF,
-					/* insert flag		*/
-	    &returnChars,		/* return char ptr	*/
-	    &returnCount);		/* return count ptr	*/
-
-    (void) XtFree((char *) buffer);
-    return(newWidth);
-}
-
 int
 _DtTermPrimInsertText(Widget w, unsigned char *buffer, int length)
 {
-    DtTermPrimitiveWidget tw = (DtTermPrimitiveWidget) w;    
+    DtTermPrimitiveWidget tw = (DtTermPrimitiveWidget) w;
     struct termData *tpd = tw->term.tpd;
-    TermBuffer tBuffer = tpd->termBuffer;
-    int i;
-    short renderStartX;
-    short renderEndX;
-    int insertStartX;
-    short insertCharCount;
-    short newWidth;
-    Boolean needToRender = False;
-    Boolean wrapped = False;
+    wchar_t *wcBuffer;
+    int *byteOffsets;
+    int wcBufferLen = 0;
+    int pos = 0;
+    int inserted;
+    Boolean shared = !tpd->wcBufferInUse;
 
+    if (length <= 0)
+	return 0;
 
-    if (tpd->mbCurMax > 1)
-    {
-        wchar_t   *wcBuffer;
-        int       *byteOffsets;	/* byte offset of each wide char */
-        int        wcBufferLen = 0;
-        int        pos = 0;
-        int        mbLen;
-        int        inserted;
-        wchar_t    wc;
-        mbstate_t  state;
-        Boolean    shared = !tpd->wcBufferInUse;
-
-        /* 
-        ** convert to wide characters, remembering where each one
-        ** started so that the count of characters inserted can be
-        ** mapped back to a byte count.  Use the widget's buffers unless
-        ** we have been called recursively...
-        */
-        if (shared) {
-            if (tpd->wcBufferLen < length) {
-                tpd->wcBufferLen = MAX(length, BUFSIZ);
-                tpd->wcBuffer = (wchar_t *) XtRealloc(
-                        (char *) tpd->wcBuffer,
-                        tpd->wcBufferLen * sizeof(wchar_t));
-                tpd->wcByteOffsets = (int *) XtRealloc(
-                        (char *) tpd->wcByteOffsets,
-                        tpd->wcBufferLen * sizeof(int));
-            }
-            wcBuffer = tpd->wcBuffer;
-            byteOffsets = tpd->wcByteOffsets;
-            tpd->wcBufferInUse = True;
-        } else {
-            wcBuffer = (wchar_t *) XtMalloc(MAX(length, 1) * sizeof(wchar_t));
-            byteOffsets = (int *) XtMalloc(MAX(length, 1) * sizeof(int));
-        }
-
-        (void) memset(&state, '\0', sizeof(state));
-        while (pos < length)
-        {
-            if (buffer[pos] < 0x80 && tpd->isUtf8) {
-                /* ASCII... */
-                wc = buffer[pos];
-                mbLen = 1;
-            } else if (tpd->isUtf8) {
-                mbLen = utf8Decode(buffer + pos, length - pos, &wc);
-            } else {
-                mbLen = (int) mbrtowc(&wc, (char *) buffer + pos,
-                        MIN((int) MB_CUR_MAX, length - pos), &state);
-                if (mbLen == 0) {
-                    /* 
-                    ** treat null character same as any other character...
-                    */
-                    mbLen = 1;
-                } else if (mbLen < 0) {
-                    (void) memset(&state, '\0', sizeof(state));
-                }
-            }
-            if (mbLen < 0) {
-                /* we have a bogus or truncated multi-byte character.
-                 * Throw away the first byte and rescan (TM 12/14/93)...
-                 */
-                pos++;
-                continue;
-            }
-            byteOffsets[wcBufferLen] = pos;
-            wcBuffer[wcBufferLen++] = wc;
-            pos += mbLen;
-        }
-
-        inserted = _DtTermPrimInsertTextWc(w, wcBuffer, wcBufferLen);
-
-	/* convert back from a wide character count to a multibyte
-	 * byte count.  Bytes we threw away count as inserted...
-	 */
-        pos = (inserted < wcBufferLen) ? byteOffsets[inserted] : length;
-
-        if (shared) {
-            tpd->wcBufferInUse = False;
-        } else {
-            XtFree((char *) wcBuffer);
-            XtFree((char *) byteOffsets);
-        }
-        return(pos);
-    }
-
-    /* turn off the cursor... */
-    if (CURSORoff != tpd->cursorState) {
-	(void) _DtTermPrimCursorOff(w);
-    }
-
-    /* we support two different types of autowrap.  The HP style one is where
-     * you display the character and then wrap if you are at the end of the
-     * line.  The ANSI style one is where you insert the character at the end
-     * of the line and don't autowrap until you try to insert another
-     * character...
+    /* Keep the original byte offset of every scalar so that a short
+     * insert can return a byte count. Use private scratch on reentry.
      */
+    if (shared) {
+	if (tpd->wcBufferLen < length) {
+	    tpd->wcBufferLen = MAX(length, BUFSIZ);
+	    tpd->wcBuffer = (wchar_t *) XtRealloc((char *) tpd->wcBuffer,
+		    tpd->wcBufferLen * sizeof(wchar_t));
+	    tpd->wcByteOffsets = (int *) XtRealloc((char *) tpd->wcByteOffsets,
+		    tpd->wcBufferLen * sizeof(int));
+	}
+	wcBuffer = tpd->wcBuffer;
+	byteOffsets = tpd->wcByteOffsets;
+	tpd->wcBufferInUse = True;
+    } else {
+	wcBuffer = (wchar_t *) XtMalloc(length * sizeof(wchar_t));
+	byteOffsets = (int *) XtMalloc(length * sizeof(int));
+    }
 
-    renderStartX = tpd->cursorColumn;
-    renderEndX = tpd->cursorColumn;
-    insertStartX = tpd->cursorColumn;
-    insertCharCount = 0;
+    while (pos < length) {
+	uint32_t scalar;
+	int charLen = _DtTermUtf8Decode(buffer + pos, length - pos, &scalar);
 
-    for (i = 0; (i < length) && tpd->ptyInputId; i++) {
-	/* the following code performs two functions.  If we are in
-	 * autowrap, it performs a sanity check on the insert position.
-	 * if we are not in autowrap, it will insure that characters
-	 * inserted after the last position will replace the last
-	 * character...
-	 */
-	if ((tpd->cursorColumn >= tw->term.columns) &&
-		!(tpd->autoWrapRight && !tpd->wrapRightAfterInsert)) {
-	    /* blow away the previous character...
+	if (charLen <= 0) {
+	    /* ParseInput holds any genuine trailing prefix. A text run can
+	     * end just before a control byte that made the prefix invalid.
 	     */
-	    tpd->cursorColumn = tw->term.columns - 1;
-	    renderStartX = MIN(renderStartX, tpd->cursorColumn);
-	    tpd->wrapState = WRAPpastRightMargin;
+	    scalar = DTTERM_UTF8_REPLACEMENT;
+	    charLen = 1;
 	}
-
-	/* for emulations that wrap after inserting the character, we
-	 * will insert the character and then check for wrap...
-	 */
-	if (tpd->wrapRightAfterInsert) {
-	    if (insertCharCount == 0) {
-		insertStartX = i;
-	    }
-	    (void) insertCharCount++;
-	}
-
-	if (((tpd->cursorColumn + insertCharCount) >= tw->term.columns) ||
-		((tpd->cursorColumn + insertCharCount) ==
-		tpd->rightMargin + 1)) {
-	    if (tpd->autoWrapRight) {
-		/* perform an auto wrap...
-		 */
-		/* we need to insert any pending characters, and
-		 * render them...
-		 */
-		if (insertCharCount) {
-		    newWidth = DoInsert(w, &buffer[insertStartX],
-			    insertCharCount, &wrapped);
-		    tpd->cursorColumn += insertCharCount;
-		    insertCharCount = 0;
-		    if (tpd->insertCharMode != DtTERM_INSERT_CHAR_OFF) {
-			renderEndX = newWidth;
-		    } else {
-			renderEndX = MAX(renderEndX, tpd->cursorColumn);
-		    }
-		    needToRender = True;
-		}
-		if (needToRender) {
-		    DebugF('t', 0, fprintf(stderr,
-			    ">>termInsertText() calling[2] _DtTermPrimRefreshText()\n"));
-		    (void) _DtTermPrimRefreshText(w, renderStartX, tpd->cursorRow,
-			    wrapped ? tw->term.columns : MAX(renderEndX, 0),
-			    tpd->cursorRow);
-		    if (wrapped && (tpd->cursorRow + 1 < tw->term.rows)) {
-			(void) _DtTermPrimRefreshText(w, 0, tpd->cursorRow + 1,
-				renderEndX, tpd->cursorRow + 1);
-		    }
-		    wrapped = False;
-		    needToRender = False;
-		}
-		tpd->cursorColumn = tpd->leftMargin;
-		tpd->wrapState = WRAPbetweenMargins;
-		renderEndX = 0;
-
-		_DtTermPrimBufferSetLineWrapFlag(tBuffer,
-						 tpd->topRow + tpd->cursorRow,
-						 True);
-
-		if (tpd->cursorRow == tpd->scrollLockBottomRow) {
-		    /* scroll at the bottom of the lock area... */
-		    (void) _DtTermPrimScrollText(w, 1);
-		    (void) _DtTermPrimFillScreenGap(w);
-		} else if (++tpd->cursorRow >= tw->term.rows) {
-		    /* we are at the bottom row of the locked region.
-		     * Wrap to the beginning of this line...
-		     */
-		    tpd->cursorRow = tw->term.rows - 1;
-		} else {
-		    /* we are not at the bottom row.  We already have
-		     * wrapped down one line...
-		     */
-		}
-		    
-		renderStartX = tpd->cursorColumn;
-
-		if (tpd->scroll.nojump.pendingScroll) {
-		    /* If we wrapped the screen, bail out now and we
-		     * will take care of this character when we
-		     * finish the scroll.  If we are in wrap after,
-		     * then we need to skip past this character so
-		     * that it doesn't get processed twice...
-		     */
-		    if (tpd->wrapRightAfterInsert)
-			(void) i++;
-		    break;
-		}
-	    } else {
-		/* overwrite the last character(s) on the line... */
-		if (insertCharCount > 0) {
-		    newWidth = DoInsert(w, &buffer[insertStartX],
-			    insertCharCount, &wrapped);
-		    tpd->cursorColumn += insertCharCount;
-		    insertCharCount = 0;
-		    if (tpd->insertCharMode != DtTERM_INSERT_CHAR_OFF) {
-			renderEndX = newWidth;
-		    } else {
-			renderEndX = MAX(renderEndX, tpd->cursorColumn);
-		    }
-		    needToRender = True;
-		}
-
-		if (tpd->cursorColumn == tpd->rightMargin + 1)
-		    tpd->cursorColumn = tpd->rightMargin;
-		else 
-		    tpd->cursorColumn = tw->term.columns - 1;
-	    }
-	}
-
-	/* for emulations that wrap before inserting the character, we
-	 * will insert the character and then check for wrap...
-	 */
-	if (!tpd->wrapRightAfterInsert) {
-	    /* before we insert any text, we need to insure that the
-	     * cursor is on a valid buffer row...
-	     */
-	    if (insertCharCount == 0) {
-		insertStartX = i;
-	    }
-	    (void) insertCharCount++;
-	}
-    }
-    /* insert and render any remaining text... */
-    if (insertCharCount > 0) {
-	newWidth = DoInsert(w, &buffer[insertStartX],
-		insertCharCount, &wrapped);
-	tpd->cursorColumn += insertCharCount;
-	if (tpd->insertCharMode != DtTERM_INSERT_CHAR_OFF) {
-	    renderEndX = newWidth;
-	} else {
-	    renderEndX = MAX(renderEndX, tpd->cursorColumn);
-	}
-	needToRender = True;
-    }
-    if (needToRender) {
-	renderEndX = MAX(renderEndX, tpd->cursorColumn);
-	DebugF('t', 0, fprintf(stderr,
-		">>termInsertText() calling _DtTermPrimRefreshText()\n"));
-	(void) _DtTermPrimRefreshText(w, renderStartX, tpd->cursorRow,
-		wrapped ? tw->term.columns : MAX(renderEndX, 0),
-		tpd->cursorRow);
-	if (wrapped && (tpd->cursorRow + 1 < tw->term.rows)) {
-	    (void) _DtTermPrimRefreshText(w, 0, tpd->cursorRow + 1,
-		    renderEndX, tpd->cursorRow + 1);
-	}
+	byteOffsets[wcBufferLen] = pos;
+	wcBuffer[wcBufferLen++] = (wchar_t) scalar;
+	pos += charLen;
     }
 
-    return(i);
-}
+    inserted = _DtTermPrimInsertTextWc(w, wcBuffer, wcBufferLen);
+    pos = (inserted < wcBufferLen) ? byteOffsets[inserted] : length;
 
-static void
-buildDangleBuffer
-(
-    unsigned char	 *buffer,
-    int			  bufferLen,
-    unsigned char	 *mbPartialChar,
-    int			 *mbPartialCharLen,
-    int			  writeLen,
-    unsigned char	**dangleBuffer,
-    int			 *dangleBufferLen
-)
-{
-    /* malloc our dangle buffer... */
-    *dangleBufferLen = bufferLen + *mbPartialCharLen - writeLen;
-    *dangleBuffer = (unsigned char *) XtMalloc(*dangleBufferLen);
-
-    /* copy over the unwritten part of the original buffer... */
-    (void) memmove(*dangleBuffer, buffer + writeLen, bufferLen - writeLen);
-    if (*mbPartialCharLen) {
-	(void) memmove(*dangleBuffer + bufferLen - writeLen, mbPartialChar,
-		*mbPartialCharLen);
-	*mbPartialCharLen = 0;
+    if (shared) {
+	tpd->wcBufferInUse = False;
+    } else {
+	XtFree((char *) wcBuffer);
+	XtFree((char *) byteOffsets);
     }
-    return;
+    return pos;
 }
 
 Boolean
@@ -1643,219 +1286,97 @@ _DtTermPrimParseInput
     int			 *dangleBufferLen
 )
 {
-    DtTermPrimitiveWidget tw = (DtTermPrimitiveWidget) w;    
+    DtTermPrimitiveWidget tw = (DtTermPrimitiveWidget) w;
     struct termData *tpd = tw->term.tpd;
-    DtTermPrimitiveClassPart	 *termClassPart = &(((DtTermPrimitiveClassRec *)
+    DtTermPrimitiveClassPart *termClassPart = &(((DtTermPrimitiveClassRec *)
 	    (tw->core.widget_class))->term_primitive_class);
     int i;
-    int insertStart;
-    int insertByteCount;
-    int returnLen;
+    int insertStart = 0;
+    Boolean partial = False;
     Boolean turnCursorOn = False;
-    unsigned char *tmpBuffer = (unsigned char *) 0;
-    int mbCharLen = 1;
-    static Boolean *preParseTable = (Boolean *) 0;
+    unsigned char *tmpBuffer = NULL;
 
-    *dangleBuffer = (unsigned char *) 0;
-    insertStart = 0;
-    insertByteCount = 0;
+    *dangleBuffer = NULL;
+    *dangleBufferLen = 0;
 
-    /* initialize the preParseTable if necessary... */
-    _DtTermProcessLock();
-    if (!preParseTable) {
-	preParseTable = (Boolean *) XtMalloc(256 * sizeof(Boolean));
-	(void) memset(preParseTable, '\0', 256 * sizeof(Boolean));
-
-	for (i = 0x00; i <= 0x1f; i++) {
-	    preParseTable[i] = True;
-	}
-	for (i = 0x80; i <= 0x9f; i++) {
-	    preParseTable[i] = True;
-	}
-    }
-    _DtTermProcessUnlock();
-
-    /* check for partial multibyte character... */
+    /* A valid prefix from the previous read precedes any new input. */
     if (tpd->mbPartialCharLen > 0) {
 	tmpBuffer = (unsigned char *) XtMalloc(len + tpd->mbPartialCharLen);
 	(void) memcpy(tmpBuffer, tpd->mbPartialChar, tpd->mbPartialCharLen);
-	(void) memcpy(tmpBuffer + tpd->mbPartialCharLen, buffer, len);
+	if (len > 0)
+	    (void) memcpy(tmpBuffer + tpd->mbPartialCharLen, buffer, len);
 	buffer = tmpBuffer;
 	len += tpd->mbPartialCharLen;
 	tpd->mbPartialCharLen = 0;
     }
 
-    /* turn off the cursor... */
     if (CURSORoff != tpd->cursorState) {
 	(void) _DtTermPrimCursorOff(w);
 	turnCursorOn = True;
     }
 
+    for (i = 0; i < len && tpd->ptyInputId; ) {
+	int charLen;
 
-    for (i = 0; (i < len) && tpd->ptyInputId; ) {
-	/* the common case: a run of plain text while the parser is in
-	 * its start state.  Queue up the whole run at once...
+	/* The common case is a run of ASCII text in the start state.
+	 * Preserve the existing treatment of DEL as text in this state.
 	 */
-	if (!tpd->parserNotInStartState) {
-	    int j = i;
-
-	    if (tpd->mbCurMax == 1) {
-		while ((j < len) && !preParseTable[buffer[j]])
-		    j++;
-	    } else if (tpd->isUtf8) {
-		/* printable ASCII (and DEL, which is not a control
-		 * code here either)...
-		 */
-		while ((j < len) && (buffer[j] >= 0x20) && (buffer[j] < 0x80))
-		    j++;
-	    }
-	    if (j > i) {
-		insertByteCount += j - i;
-		i = j;
-		continue;
-	    }
+	if (!tpd->parserNotInStartState && buffer[i] >= 0x20 &&
+		buffer[i] < 0x80) {
+	    do {
+		i++;
+	    } while (i < len && buffer[i] >= 0x20 && buffer[i] < 0x80);
+	    continue;
 	}
 
-	if (tpd->mbCurMax > 1) {
-	    Boolean bogus = False;
-	    Boolean partial = False;
-
-	    if (tpd->isUtf8) {
-		wchar_t wc;
-
-		mbCharLen = (buffer[i] < 0x80) ? 1 :
-			utf8Decode(&buffer[i], len - i, &wc);
-		if (mbCharLen == -1) {
-		    bogus = True;
-		} else if (mbCharLen == -2) {
-		    partial = True;
-		}
-	    } else {
-		mbCharLen = mblen((char *) &buffer[i],
-			MIN(((int)MB_CUR_MAX), len - i));
-		if (mbCharLen == -1) {
-		    if ((int)MB_CUR_MAX <= len - i) {
-			bogus = True;
-		    } else {
-			partial = True;
-		    }
-		} else if (mbCharLen == 0) {
-		    mbCharLen = 1;
-		}
-	    }
-
-	    if (bogus) {
-		/* we have a bogus multi-byte character.  Throw away
-		 * the first byte and rescan (TM 12/14/93)...
-		 */
-		/* dump what we know we want to insert... */
-		if (insertByteCount > 0) {
-		    returnLen = (*(termClassPart->term_insert_proc))(w,
-			    &buffer[insertStart], insertByteCount);
-		    if (returnLen != insertByteCount) {
-			(void) buildDangleBuffer(buffer, len,
-				    tpd->mbPartialChar,
-				    &tpd->mbPartialCharLen,
-				    insertStart + returnLen,
-				    dangleBuffer, dangleBufferLen);
-
-			insertByteCount = 0;
-			break;
-		    }
-		    insertByteCount = 0;
-		}
-		/* skip over the bogus char's first byte... */
-		(void) i++;
-		insertStart = i;
-		continue;
-	    }
-	    if (partial) {
-		/* we have a dangling partial multi-byte character... */
-		(void) memmove(tpd->mbPartialChar, &buffer[i], len - i);
-		tpd->mbPartialCharLen = len - i;
-		/* remove the partial char from the buffer and adjust
-		 * the buffer len...
-		 */
-		len = i;
-		continue;
-	    }
+	charLen = _DtTermUtf8Decode(buffer + i, len - i, NULL);
+	if (charLen == 0) {
+	    partial = True;
+	    break;
 	}
+	if (charLen < 0)
+	    charLen = 1;  /* consume one original byte per replacement */
 
-	if (((mbCharLen == 1) && preParseTable[buffer[i]]) ||
-		tpd->parserNotInStartState) {
-            /* 
-	    ** It's either a control code or we are not in the start state.
-	    ** If we have any text to insert, insert
-	    ** the text, display any added text, then send it down through
-	    ** the parser.
-            */
-	    if (insertByteCount > 0) {
-		returnLen = (*(termClassPart->term_insert_proc))(w,
-			&buffer[insertStart], insertByteCount);
-		if (returnLen != insertByteCount) {
-		    (void) buildDangleBuffer(buffer, len,
-				tpd->mbPartialChar,
-				&tpd->mbPartialCharLen,
-				insertStart + returnLen,
-				dangleBuffer, dangleBufferLen);
-		    insertByteCount = 0;
-		    break;
-		}
-		insertByteCount = 0;
+	/* Only ASCII controls go to the parser from the start state.
+	 * A high byte can never be an 8-bit control, even if malformed.
+	 */
+	if (buffer[i] < 0x20 || tpd->parserNotInStartState) {
+	    if (i > insertStart) {
+		insertStart += (*termClassPart->term_insert_proc)(w,
+			buffer + insertStart, i - insertStart);
+		if (insertStart != i || !tpd->ptyInputId)
+		    goto save_remainder;
 	    }
-            
-	    tpd->parserNotInStartState = _DtTermPrimParse(w, &buffer[i],
-		    mbCharLen);
-	    i += mbCharLen;
-	    insertStart = i;
-        } else {
-	    /* queue up text to insert into the buffer... */
-	    insertByteCount += mbCharLen;
-	    i += mbCharLen;
+	    tpd->parserNotInStartState = _DtTermPrimParse(w, buffer + i, charLen);
+	    insertStart = i + charLen;
 	}
+	i += charLen;
     }
 
-    if (insertByteCount > 0)
-    {
-	returnLen = (*(termClassPart->term_insert_proc))(w,
-							 &buffer[insertStart],
-							 insertByteCount);
-	if (returnLen != insertByteCount)
-	{
-	    (void) buildDangleBuffer(buffer, len,
-				     tpd->mbPartialChar,
-				     &tpd->mbPartialCharLen,
-				     insertStart + returnLen,
-				     dangleBuffer, dangleBufferLen);
-	}
+    if (i > insertStart) {
+	insertStart += (*termClassPart->term_insert_proc)(w,
+		buffer + insertStart, i - insertStart);
     }
-    else
-    {
-	/*
-	** insertByteCount <= 0, check to make sure we haven't
-	** already saved any remaining text in the dangleBuffer...
-	*/
-	if (i < len && !*dangleBuffer)
-	{
-	    (void) buildDangleBuffer(buffer, len,
-				     tpd->mbPartialChar,
-				     &tpd->mbPartialCharLen,
-				     i, dangleBuffer, dangleBufferLen);
-	}
+    if (partial && insertStart == i) {
+	/* If insertion stopped early, leave the prefix in the dangle
+	 * buffer with the earlier bytes, in their original stream order.
+	 */
+	(void) memcpy(tpd->mbPartialChar, buffer + i, len - i);
+	tpd->mbPartialCharLen = len - i;
+	insertStart = len;
     }
 
-    /* if we turned the cursor off, turn the cursor back on... */
-    if (turnCursorOn) {
+save_remainder:
+    if (insertStart < len) {
+	*dangleBufferLen = len - insertStart;
+	*dangleBuffer = (unsigned char *) XtMalloc(*dangleBufferLen);
+	(void) memcpy(*dangleBuffer, buffer + insertStart, *dangleBufferLen);
+    }
+    if (turnCursorOn)
 	(void) _DtTermPrimCursorOn(w);
-    }
-
-    if (tmpBuffer) {
-	(void) XtFree((char *) tmpBuffer);
-    }
-    if (*dangleBuffer) {
-	return(False);
-    }
-    return(True);
+    if (tmpBuffer)
+	XtFree((char *) tmpBuffer);
+    return *dangleBuffer == NULL;
 }
 
 /* 
@@ -1880,20 +1401,11 @@ _DtTermPrimRenderPadLine
 
     currentWidth = _DtTermPrimBufferGetLineWidth(tBuffer,
 	    tpd->topRow + tpd->cursorRow);
-    if (tpd->cursorColumn >= currentWidth)
-    {
-        /* 
-        ** Pad the line and refresh it.
-        */
-	if (tpd->mbCurMax > 1) {
-	    _DtTermPrimBufferPadLineWc(tBuffer, tpd->topRow + tpd->cursorRow,
-				     tpd->cursorColumn + 1);
-	} else {
-	    _DtTermPrimBufferPadLine(tBuffer, tpd->topRow + tpd->cursorRow,
-				     tpd->cursorColumn + 1);
-	}
-        _DtTermPrimRefreshText(w, currentWidth, tpd->cursorRow, tpd->cursorColumn,
-		   tpd->cursorRow);
+    if (tpd->cursorColumn >= currentWidth) {
+	_DtTermPrimBufferPadLineWc(tBuffer, tpd->topRow + tpd->cursorRow,
+		tpd->cursorColumn + 1);
+	_DtTermPrimRefreshText(w, currentWidth, tpd->cursorRow, tpd->cursorColumn,
+		tpd->cursorRow);
     }
 }
 

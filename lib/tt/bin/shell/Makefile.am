@@ -11,10 +11,6 @@ AM_CXXFLAGS = $(CDE_CXXFLAGS) -I$(srcdir)/../../lib $(TT_VERSION_DEFINE)
 
 LDADD = $(LIBTT) $(TIRPCLIB)
 
-if SOLARIS
-LDADD += -lintl -lsocket -lnsl
-endif
-
 ttmv_SOURCES = ttmv.C mover.C
 
 ttrm_SOURCES = ttrm.C remover.C

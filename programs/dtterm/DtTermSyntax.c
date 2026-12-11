@@ -41,10 +41,12 @@ static struct _options *messageHead;
 static char *options_default[] = {
 "-/+132				enable/disable 80<->132 column escape seq",
 "-/+aw				enable/disable autowrap",
+"-bg color			background color",
 "-/+bs				turn off/on Term background is select color",
 "-display displayname		X server to contact",
 "-e command args		command to execute",
 "-fb fontset			bold text font",
+"-fg color			foreground color",
 "-fn fontset			normal text font",
 "-geometry geom			size (in characters) and position of window",
 "-help				print out this message",
@@ -68,13 +70,18 @@ static char *options_default[] = {
 "-title string			title string for window",
 "-tm string			terminal mode keywords and characters",
 "-tn name			TERM environment variable name",
-"-usage				print out this message",
 "-/+vb				enable/disable visual bell",
 "-xrm resourcestring		additional resource specifications",
 "-C				console mode",
 "-Sxxd				slave mode on \"ttyxx\" file descriptor \"d\"",
 "-Sxxx.d			slave mode on \"ttyxxx\" file descriptor \"d\"",
 "End-Of-List",
+};
+
+static char *appearance_options[] = {
+    "-fa face\t\t\tFontconfig name for scalable text",
+    "-fs points\t\t\tscalable font size (4 to 72 points)",
+    "-theme name\t\t\tcolor theme: default, dark, or light",
 };
 
 static char *message_defaults[] = {
@@ -94,19 +101,14 @@ static void GetUsage(void)
     optHead = (struct _options *) 0;
     optPtr  = (struct _options *) 0;
 
-    for (i = 1; ; i++) {
-        /* 
-        ** get the next option...
-        */
-   	num_messages = i;
-        c2 = GETMESSAGE(NL_SETN_Syntax, i, options_default[i-1]);
-	c = XtMalloc(strlen(c2) + 1);
-	(void) strcpy(c, c2);
-        /* 
-        ** check and see if we are at the end of the list...
-        */
-        if (!strcmp(c, "End-Of-List"))
-            break;
+    num_messages = XtNumber(options_default);
+    for (i = 1; i < num_messages + (int)XtNumber(appearance_options); i++) {
+	if (i < num_messages)
+	    c2 = GETMESSAGE(NL_SETN_Syntax, i, options_default[i - 1]);
+	else
+	    c2 = GETMESSAGE(NL_SETN_Syntax, 55 + i - num_messages,
+			    appearance_options[i - num_messages]);
+	c = XtNewString(c2);
 
         /* 
         ** allocate the next entry...
@@ -125,11 +127,7 @@ static void GetUsage(void)
         */
         if (!optPtr) {
             errno = 0;
-#ifdef    _VUE_NO_PROTO
-            SysError(HPT_MALLOC4);
-#else  /* _VUE_NO_PROTO */
             SysError(HPT_MALLOC4, NULL);
-#endif /* _VUE_NO_PROTO */
         }
 #endif	/* DKS */
 
@@ -196,11 +194,7 @@ static void GetUsage(void)
         */
         if (!optPtr) {
             errno = 0;
-#ifdef    _VUE_NO_PROTO
-            SysError(HPT_MALLOC5);
-#else  /* _VUE_NO_PROTO */
             SysError(HPT_MALLOC5, NULL);
-#endif /* _VUE_NO_PROTO */
         }
 #endif	/* DKS */
 

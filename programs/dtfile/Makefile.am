@@ -42,10 +42,6 @@ if LINUX
 dtfile_CPPFLAGS += -DFILE_MAP_OPTIMIZE
 endif
 
-if SOLARIS
-dtfile_LDADD += -lintl -lresolv
-endif
-
 dtfile_SOURCES = ChangeDir.c     ChangeDirP.c    Command.c       Common.c \
 		 Desktop.c       Directory.c     Encaps.c        File.c \
 		 FileDialog.c    FileManip.c     FileMgr.c       FileOp.c \

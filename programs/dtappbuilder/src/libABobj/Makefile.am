@@ -4,10 +4,6 @@ ABINCLUDES = $(srcdir)/../include
 
 EXTRA_DEFINES =  -D_POSIX_SOURCE=1
 
-if SOLARIS
-EXTRALIBS = -lgen
-endif
-
 noinst_LIBRARIES = libABobj.a
 
 #noinst_PROGRAMS = test test_notify

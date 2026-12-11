@@ -70,8 +70,9 @@ AM_DISTCHECK_CONFIGURE_FLAGS = --disable-docs --enable-doc-tools \
 
 # Many headers and data files that the build uses are named in no
 # Makefile.am, so automake alone leaves them out of the tarball.  Add every
-# file of the git tree to the distribution directory (what automake put
-# there wins), and list them in build-aux/dist-files (NUL-separated) in the
+# file of the git tree still present in the working tree to the
+# distribution directory (what automake put there wins), and list them
+# in build-aux/dist-files (NUL-separated) in the
 # tarball, so that a tarball made from a tarball (make distcheck does that,
 # from its build directory) gets them too.
 DIST_FILES_LIST = build-aux/dist-files
@@ -79,7 +80,11 @@ dist-hook:
 	@top=`cd $(top_srcdir) && pwd -P`; \
 	list=$(abs_top_builddir)/$(distdir)/$(DIST_FILES_LIST); \
 	if test "`git -C $(top_srcdir) rev-parse --show-toplevel 2>/dev/null`" = "$$top"; then \
-	  (cd $(top_srcdir) && git ls-files -z) > $$list.tmp || exit 1; \
+	  (cd $(top_srcdir) && git ls-files -z --cached --deduplicate) > $$list.all || exit 1; \
+	  (cd $(top_srcdir) && xargs -0 sh -c 'for path do \
+	    if test -e "$$path" || test -L "$$path"; then printf "%s\0" "$$path"; fi; \
+	  done' sh < $$list.all) > $$list.tmp || exit 1; \
+	  rm -f $$list.all; \
 	elif test -f $(top_srcdir)/$(DIST_FILES_LIST); then \
 	  cp $(top_srcdir)/$(DIST_FILES_LIST) $$list.tmp || exit 1; \
 	else \

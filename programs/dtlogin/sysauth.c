@@ -77,13 +77,9 @@
 #include	<stdlib.h>
 #include	<pwd.h>
 
-#if defined(PAM) || defined(HAS_PAM_LIBRARY)
+#ifdef HAS_PAM_LIBRARY
 #include	<security/pam_appl.h>
-#ifdef PAM
-#include        "pam_svc.h"
-#else
 #include	<Dt/SvcPam.h>
-#endif
 #endif
 
 #ifdef _AIX
@@ -99,9 +95,6 @@
 /* necessary for bzero */
 #ifdef SVR4
 #include        <X11/Xfuncs.h>
-#if defined(sun)
-#include        <shadow.h>
-#endif
 #endif
 
 #include	"dm.h"
@@ -112,8 +105,7 @@
 /*
  * Define as generic those without platform specific code.
  */
-#if !(defined(_AIX) || defined(sun) || \
-        defined(HAS_PAM_LIBRARY))
+#if !defined(_AIX) && !defined(HAS_PAM_LIBRARY)
 #define generic
 #endif
 
@@ -121,23 +113,11 @@
 #    include <shadow.h>
 #endif
 
-#if defined(sun) || defined(HAS_PAM_LIBRARY)
+#ifdef HAS_PAM_LIBRARY
 
 /***************************************************************************
  *
- *  Start authentication routines (SUN)
- *
- ***************************************************************************/
-
-#include "solaris.h"
-#ifdef SUNAUTH
-#include <security/ia_appl.h>
-#endif
-
-
-/***************************************************************************
- *
- *  Authenticate (SUN)
+ *  Authenticate (PAM)
  *
  *  verify the user
  *
@@ -150,9 +130,6 @@ Authenticate( struct display *d, char *name, char *passwd, char **msg )
    extern char *progName;
 
    int	status;
-#if defined(PAM) || !defined(HAS_PAM_LIBRARY)
-   char* ttyLine = d->gettyLine;
-#endif
 
    /*
     * Nothing to do if no name provided.
@@ -162,33 +139,10 @@ Authenticate( struct display *d, char *name, char *passwd, char **msg )
     }
 
    /*
-    * Construct device line
-    */
-#if defined(DEF_NETWORK_DEV) && (defined(PAM) || !defined(HAS_PAM_LIBRARY))
-            /*
-             * If location is not local (remote XDMCP dtlogin) and
-             * remote accouting is enabled (networkDev start with /dev/...)
-             * Set tty line name to match network device for accouting.
-             * Unless the resource was specifically set, default is value
-             * of DEF_NETWORK_DEV define (/dev/dtremote)
-             */
-
-            if ( d->displayType.location != Local &&
-                 networkDev && !strncmp(networkDev,"/dev/",5)) {
-                ttyLine = networkDev+5;
-            }
-#endif
-
-   /*
     * Authenticate user and return status
     */
 
-#if defined(PAM) || defined(HAS_PAM_LIBRARY)
-#ifdef PAM
-    status = PamAuthenticate("dtlogin", d->name, passwd, name, ttyLine);
-#else
     status = _DtSvcPamAuthenticate(progName, name, d->name, passwd);
-#endif
 
     switch(status) {
         case PAM_SUCCESS:
@@ -200,30 +154,8 @@ Authenticate( struct display *d, char *name, char *passwd, char **msg )
 	default:
 	    return(passwd ? VF_INVALID : VF_CHALLENGE);
     }
-#else
-    status = solaris_authenticate("dtlogin", d->name, passwd, name, ttyLine);
-
-    switch(status) {
-        case IA_SUCCESS:
-            return(VF_OK);
-
-        case IA_NEWTOK_REQD:
-	    return(VF_PASSWD_AGED);
-
-	default:
-	    return(passwd ? VF_INVALID : VF_CHALLENGE);
-    }
-#endif /* !PAM */
 }
-
-
-
-/***************************************************************************
- *
- *  End authentication routines (SUN)
- *
- ***************************************************************************/
-#endif /* sun */
+#endif /* HAS_PAM_LIBRARY */
 
 /***************************************************************************
  ***************************************************************************

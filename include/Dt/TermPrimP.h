@@ -198,6 +198,8 @@ typedef struct _DtTermPrimitivePart
     uid_t    euid_user;                   /* user id   */
     Boolean  allowSendEvents;             /* allow key, button presses */
     Boolean  allowOsfKeysyms;		  /* allow osfKeysyms through	*/
+    String   faceName;                     /* owned Xft font pattern */
+    int      faceSize;                     /* Xft font size in points */
 } DtTermPrimitivePart;
 
 /* full instance record declaration... */

@@ -52,7 +52,7 @@ typedef struct _TermCharInfoRec *TermCharInfo;
 #define	TermIS_UNDERLINE(flags)		((flags) & TermENH_UNDERLINE)
 #define	TermIS_OVERSTRIKE(flags)	((flags) & TermENH_OVERSTRIKE)
 
-typedef unsigned char   enhValue;
+typedef unsigned int    enhValue;
 typedef enhValue       *enhValues;
 
 typedef enum _countSpec
@@ -336,22 +336,27 @@ _DtTermPrimBufferFreeEnhancement
     const short       col
 );   
 
-/* 
+/* UTF-8 scalar helpers: invalid scalars encode as U+FFFD, with no NUL
+ * terminator. Cell widths are 1 or 2, including 1 for combining marks. */
+extern size_t _DtTermUtf8Encode(wchar_t wc, char out[4]);
+extern int _DtTermPrimWcCellWidth(wchar_t wc);
+
+/*
 ** Get text from the buffer.
-** 
+**
 ** Inputs:
 **      tb           - term buffer
 **      row,col      - coordinates to get text from
-**      length       - length of buffer
-**      needWideChar - true if need wide characters (not multi-byte chars)
+**      length       - number of columns to read
+**      needWideChar - select historical raw wide-character byte view
 **
 ** Outputs:
-**      buffer  - pointer to buffer containing text
+**      buffer       - holds up to 4 bytes per column, with no terminator
 **
 ** Returns:
-**      the actual number of characters in the buffer
+**      number of bytes written (UTF-8 unless needWideChar is true)
 */
-extern short
+extern int
 _DtTermPrimBufferGetText
 (
     const TermBuffer      tb,

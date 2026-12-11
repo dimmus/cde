@@ -180,6 +180,18 @@ extern "C" {
 #ifndef DtNuseLineDraw
 #define	DtNuseLineDraw		"useLineDraw"
 #endif
+#ifndef DtNfaceName
+#define DtNfaceName             "faceName"
+#endif
+#ifndef DtNfaceSize
+#define DtNfaceSize             "faceSize"
+#endif
+#ifndef DtCFaceName
+#define DtCFaceName             "FaceName"
+#endif
+#ifndef DtCFaceSize
+#define DtCFaceSize             "FaceSize"
+#endif
 #ifndef DtNuserFont
 #define	DtNuserFont		"userFont"
 #endif

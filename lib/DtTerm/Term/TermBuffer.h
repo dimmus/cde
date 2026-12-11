@@ -62,7 +62,11 @@
 #define FIELD_END       3
 #define FIELD_MASK      3
 
-#define COLOR_MASK      0x0F
+/* 0 is the default, 1–8 select legacy color pairs, and RGB is inline. */
+#define TERM_COLOR_RGB  0x1000000U
+#define TERM_COLOR_MASK 0x1ffffffU
+#define TERM_PACK_RGB(r, g, b) \
+    (TERM_COLOR_RGB | ((enhValue)(r) << 16) | ((enhValue)(g) << 8) | (enhValue)(b))
 
 /* 
 ** Defines for font ID

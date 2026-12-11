@@ -10,10 +10,6 @@ LOCAL_CPP_DEFINES = -DCDE_INSTALLATION_TOP=$(CDE_INSTALLATION_TOP) \
 	-DCDE_LOGFILES_TOP=$(CDE_LOGFILES_TOP) -DKORNSHELL=$(KSH) \
 	-DDTKORNSHELL=$(CDE_INSTALLATION_TOP)/bin/dtksh
 
-if SOLARIS
-LOCAL_CPP_DEFINES += -D__sun
-endif
-
 # GENCPP expands no macro inside '...' or "...", and joins the lines of a
 # continued field into one, so a path in an EXEC_STRING like sh -c '...'
 # was installed as a literal CDE_INSTALLATION_TOP.  Substitute those

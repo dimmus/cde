@@ -68,16 +68,7 @@ dtksh_LDADD = ksh93-init.$(OBJEXT) $(KSH93PMAIN) libshell.a $(KSH93LIBS) \
 	      $(LIBPRINT) $(LIBHELP) $(LIBSVC) $(LIBTT) \
 	      $(XMLIB) $(XTLIB) $(X11LIB) $(MATHLIB)
 
-if SOLARIS
-dtksh_LDADD += -lsecdb -lsocket -lnsl
-endif
-
 dtksh_LDFLAGS = $(CDE_LDFLAGS)
-
-if AIX
-dtksh_CPPFLAGS += -D_IBMRPC_
-dtksh_LDFLAGS += -bE:dtksh.exp
-endif
 
 dtksh_SOURCES = widget.c \
                 dtkcvt.c \

@@ -32,6 +32,7 @@
 
 #include "TermHeader.h"
 #include <X11/Xatom.h>
+#include <X11/Xutil.h>
 #include <Xm/Xm.h>
 #include <Xm/AtomMgr.h>
 #include <Xm/CutPaste.h>
@@ -44,9 +45,10 @@
 #include "TermPrimRender.h"
 #include "TermPrimSelectP.h"
 #include "TermPrimBufferP.h"
+#include "TermPrimUtf8.h"
 #include <Xm/DropSMgr.h>
 #include <Xm/DropTrans.h>
-#include <ctype.h>
+#include <limits.h>
 #include <wctype.h>
 
 /* This is for Sun's two button mouse */
@@ -290,20 +292,18 @@ xyToPos
 
     xPos = (((x - tpd->offsetX) + (tpd->cellWidth / 2)) / tpd->cellWidth) ;
 
-    if ( MB_CUR_MAX > 1 )  /* check if xPos splits a 2 col char */
-     {      
-       TermCharInfoRec charInfoRec ;
-       if (_DtTermPrimGetCharacterInfo(tb,row,xPos,&charInfoRec) )
-         {
-            if (charInfoRec.width == 2 && charInfoRec.startCol != xPos)
-              {
-                if (xPos*tpd->cellWidth < x - tpd->offsetX )
-                   xPos++ ;  /* set to right of char */
-                else
-                   xPos-- ;  /* set to left of char */
-              }
-         }
-     }
+    /* Move a position that splits a wide character to one of its edges. */
+    if (xPos > 0) {
+        TermCharInfoRec ch;
+
+        if (_DtTermPrimGetCharacterInfo(tb, row, xPos, &ch) &&
+                ch.width == 2 && ch.startCol != xPos) {
+            if (xPos * tpd->cellWidth < x - tpd->offsetX)
+                xPos++;
+            else
+                xPos--;
+        }
+    }
     
         
     if ((yPos != oldYPos) || (xPos != oldXPos))
@@ -406,62 +406,37 @@ scan
         break;
       case XmSELECT_WORD:
        {
+        TermCharInfoRec ch;
         short width;
-        posToBufferRowCol(tw, position, &pb, &row, &col) ;
-        width = _DtTermPrimBufferGetLineWidth(pb,row);
-        if ( col > width ) break;
 
-        if (  MB_CUR_MAX > 1 ) 
-          {
-            TermCharInfoRec charInfoRec ;
+        posToBufferRowCol(tw, position, &pb, &row, &col);
+        width = _DtTermPrimBufferGetLineWidth(pb, row);
+        if (col > width)
+            break;
 
-            _DtTermPrimGetCharacterInfo(pb,row,col,&charInfoRec);
-            col = charInfoRec.startCol ;  /* align first */
-
-            switch(scanDir)
-            {
-              case scanLeft:
-                _DtTermPrimGetCharacterInfo(pb,row,col?--col:0,&charInfoRec);
-                /* an empty line has no character at column 0... */
-                if (!charInfoRec.u.pwc)
-                    col = -1;
-                else
-                while( !iswspace(*(wchar_t *)charInfoRec.u.pwc) &&
-                                       ((col=charInfoRec.startCol-1)>=0) )
-                 {
-                   _DtTermPrimGetCharacterInfo(pb,row,col,&charInfoRec) ;
-                 }
-                col ++ ;
-                break;
-              case scanRight:
-                _DtTermPrimGetCharacterInfo(pb,row,col,&charInfoRec);
-                while(++col<=width  && !iswspace(*(wchar_t *)charInfoRec.u.pwc))
-                   _DtTermPrimGetCharacterInfo(pb,row,col,&charInfoRec);
-                col--;
-                break;
-             }
-          }
-        else
-          {
-            char pbuf[10];
-            switch(scanDir)
-            {
-              case scanLeft:
-                _DtTermPrimBufferGetText(pb, row, col?--col:0, 1, pbuf, False);
-                while( !isspace(*pbuf) && --col >= 0)
-                   _DtTermPrimBufferGetText(pb, row, col, 1, pbuf, False );
-                col++ ;
-                break;
-              case scanRight:
-                _DtTermPrimBufferGetText(pb, row, col, 1, pbuf, False);
-                while( ++col <= width && !isspace(*pbuf))
-                   _DtTermPrimBufferGetText(pb, row, col, 1, pbuf, False );
-                col--;
-                break;
-             }
-           }
-         position = bufferRowColToPos(tw,pb,row,col) ;
+        if (!_DtTermPrimGetCharacterInfo(pb, row, col, &ch))
+            break;
+        col = ch.startCol;
+        switch (scanDir) {
+        case scanLeft:
+            if (col > 0)
+                --col;
+            _DtTermPrimGetCharacterInfo(pb, row, col, &ch);
+            while (ch.u.pwc && !iswspace(*ch.u.pwc)) {
+                col = ch.startCol - 1;
+                if (col < 0)
+                    break;
+                _DtTermPrimGetCharacterInfo(pb, row, col, &ch);
+            }
+            ++col;
+            break;
+        case scanRight:
+            while (col < width && ch.u.pwc && !iswspace(*ch.u.pwc))
+                _DtTermPrimGetCharacterInfo(pb, row, ++col, &ch);
+            break;
         }
+        position = bufferRowColToPos(tw, pb, row, col);
+       }
         break;
       case XmSELECT_LINE:
        {
@@ -1494,232 +1469,198 @@ _DtTermPrimSelectExtendEnd
     _DtTermPrimCursorOn(w);
 }
 
-/*ARGSUSED*/
+/*
+ * Selection paste framing and filtering adapted from xterm button.c
+ * (_WriteSelectionData, removeControls, SelectionReceived). See COPYING.xterm.
+ * Start the bracket only when there is text to send, and keep it open
+ * across all strings returned by Xlib for this selection.
+ */
 static void
-doHandleTargets
-(
-    Widget          w,
-    XtPointer       closure,
-    Atom           *seltype,
-    Atom           *type,
-    XtPointer       value,
-    unsigned long  *length,
-    int            *format
-)
+sendPasteText(Widget w, const char *text, size_t length, Boolean filter,
+              Boolean bracket, Boolean *started)
 {
-    _TermSelectPrimaryRec  *primSelect = (_TermSelectPrimaryRec *) closure;
-    XTextProperty           tmpProp;
-    XmTextBlockRec          block;
-    int                     i, status;
-    char                   *pChar;
-    char                   *pCharEnd;
-    char                   *pCharFollow;
-    int                     malloc_size=0 , numVals ;
-    char                   *total_tmp_value ;
-    char                  **tmp_value ;
+    unsigned char buf[1024];
+    size_t i, used = 0;
 
-    Debug('c', fprintf(stderr, ">>doHandleTargets() starting\n"));
+    for (i = 0; i < length; i++) {
+        unsigned char ch = (unsigned char)text[i];
 
-    if (_XmGetFocusPolicy(w) == XmEXPLICIT)
-    {
-        (void) XmProcessTraversal(w, XmTRAVERSE_CURRENT);
-    }
-    
-    if (*type == XmInternAtom(XtDisplay(w), "COMPOUND_TEXT", False) ||
-        *type == XA_STRING)
-    {
-
-        tmpProp.value    = (unsigned char *) value;
-        tmpProp.encoding = *type;
-        tmpProp.format   = *format;
-        tmpProp.nitems   = *length;
-        numVals           = 0;
-        status            = XmbTextPropertyToTextList(XtDisplay(w), &tmpProp,
-                                                      &tmp_value, &numVals );
-
-        /*
-        ** if no conversions, numVals  doesn't change
-        */
-        if (numVals  && (status == Success || status > 0))
-        { 
-            for (i = 0; i < numVals  ; i++)
-            {
-                 malloc_size += strlen(tmp_value[i]);
-            }
-            total_tmp_value = XtMalloc ((unsigned) malloc_size + 1);
-            total_tmp_value[0] = '\0';
-            for (i = 0; i < numVals  ; i++)
-            {
-                strcat(total_tmp_value, tmp_value[i]);
-            }
-            block.ptr    = total_tmp_value;
-            block.length = strlen(total_tmp_value);
-            block.format = XmFMT_8_BIT;
-            XFreeStringList(tmp_value);
-        } 
-        else
-        {
-            malloc_size      = 1; /* to force space to be freed */
-            total_tmp_value  = XtMalloc ((unsigned)1);
-            *total_tmp_value = '\0';
-            block.ptr = total_tmp_value;
-            block.length = 0;
-            block.format = XmFMT_8_BIT;
+        if (ch == '\n')
+            ch = '\r';
+        if (filter && ((ch < ' ' && ch != '\r' && ch != '\t') || ch == 0x7f))
+            continue;
+        if (!*started) {
+            if (bracket)
+                DtTermSubprocSend(w, (unsigned char *)"\033[200~", 6);
+            *started = True;
         }
-     } else {
-    
-        block.ptr    = (char*)value;
-        block.length = (int) *length; /* NOTE: this causes a truncation on
-			   some architectures */
-        block.format = XmFMT_8_BIT;
-     }
- 
-     pCharEnd    = block.ptr + block.length;
-     pCharFollow = (char *)block.ptr;
-
-     for (pChar = (char *)block.ptr; pChar < pCharEnd; pChar++)
-     {
-         if (*pChar == '\n')
-         {
-             *pChar = '\r';
-             DtTermSubprocSend(w, (unsigned char *) pCharFollow,
-                           pChar - pCharFollow + 1);
-             pCharFollow = pChar + 1;
-         }        
-     }
-     if (pCharFollow < pCharEnd)
-     {
-         DtTermSubprocSend(w, (unsigned char *) pCharFollow,
-                       pCharEnd - pCharFollow);
-     }
-
-    if (malloc_size != 0) XtFree(total_tmp_value);
-    XtFree((char *)value);
-    if (primSelect && (--primSelect->ref_count == 0))
-    {
-       XtFree((char *)primSelect);
-    }    
-    value = NULL ;
+        buf[used++] = ch;
+        if (used == sizeof(buf)) {
+            DtTermSubprocSend(w, buf, (int)used);
+            used = 0;
+        }
+    }
+    if (used)
+        DtTermSubprocSend(w, buf, (int)used);
 }
 
-/*
-** Look at the target list and determine what target to place in the
-** pair.  it will then do any necessary conversions before "thrusting"
-** the selection value onto the receiver.  this will guarantee the
-** best chance at a successful exchange.
-*/
+/* X11 text targets other than UTF8_STRING are converted at this boundary. */
+static Atom
+localeTextTarget(Display *display)
+{
+    char *sample = "ABC"; /* X portable character set */
+    XTextProperty prop = {0};
+    Atom target = None;
+
+    if (Xutf8TextListToTextProperty(display, &sample, 1, XTextStyle, &prop)
+            == Success)
+        target = prop.encoding;
+    if (prop.value)
+        XFree(prop.value);
+    return target;
+}
+
+#define MAX_TEXT_TARGETS 5
+
+static Cardinal
+textTargets(Display *display, Atom targets[MAX_TEXT_TARGETS], Boolean export)
+{
+    Atom utf8 = XmInternAtom(display, "UTF8_STRING", False);
+    Atom compound = XmInternAtom(display, "COMPOUND_TEXT", False);
+    Atom text = XmInternAtom(display, "TEXT", False);
+    Atom locale = localeTextTarget(display);
+    Cardinal n = 0;
+
+    targets[n++] = utf8;
+    if (locale != None && locale != utf8 && locale != compound &&
+            locale != XA_STRING && locale != text &&
+            (!export || !isDebugFSet('s', 2)))
+        targets[n++] = locale;
+    if (!export || !isDebugFSet('s', 1))
+        targets[n++] = compound;
+    if (!export || !isDebugFSet('s', 4))
+        targets[n++] = XA_STRING;
+    if (!export || !isDebugFSet('s', 3))
+        targets[n++] = text;
+    return n;
+}
+
+static Atom
+preferredTextTarget(Display *display, const Atom *atoms, unsigned long count)
+{
+    Atom utf8 = XmInternAtom(display, "UTF8_STRING", False);
+    Atom preferred[MAX_TEXT_TARGETS];
+    unsigned long i;
+    Cardinal n, k;
+
+    /* Do not probe the X locale if the owner offers UTF-8 directly. */
+    for (i = 0; i < count; ++i)
+        if (atoms[i] == utf8)
+            return utf8;
+
+    n = textTargets(display, preferred, False);
+    for (k = 1; k < n; ++k)
+        for (i = 0; i < count; ++i)
+            if (atoms[i] == preferred[k])
+                return preferred[k];
+    return None;
+}
+
+static Boolean
+validUtf8(const unsigned char *text, size_t length)
+{
+    while (length) {
+        int n = _DtTermUtf8Decode(text, length, NULL);
+
+        if (n <= 0)
+            return False;
+        text += n;
+        length -= n;
+    }
+    return True;
+}
+
+static Boolean
+sendPaste(Widget w, XTextProperty *prop, Boolean selection)
+{
+    DtTermPrimData tpd = ((DtTermPrimitiveWidget)w)->term.tpd;
+    Display *display = XtDisplay(w);
+    Boolean bracket = selection && tpd->bracketedPaste;
+    Boolean started = False;
+
+    if (!prop->value || !prop->nitems || prop->format != 8 ||
+            prop->encoding == None || prop->encoding == XT_CONVERT_FAIL)
+        return False;
+
+    if (prop->encoding == XmInternAtom(display, "UTF8_STRING", False)) {
+        /* Reject malformed properties before starting any paste. */
+        if (!validUtf8(prop->value, prop->nitems))
+            return False;
+        sendPasteText(w, (const char *)prop->value, prop->nitems,
+                      selection, bracket, &started);
+    } else {
+        char **list = NULL;
+        int i, count = 0;
+        int status = Xutf8TextPropertyToTextList(display, prop, &list, &count);
+
+        if (status >= Success) {
+            for (i = 0; i < count; i++)
+                sendPasteText(w, list[i], strlen(list[i]), selection,
+                              bracket, &started);
+        }
+        if (list)
+            XFreeStringList(list);
+        if (status < Success)
+            return False;
+    }
+    if (bracket && started)
+        DtTermSubprocSend(w, (unsigned char *)"\033[201~", 6);
+    return True;
+}
+
+static Boolean
+receivePaste(Widget w, Atom type, XtPointer value, unsigned long length,
+             int format, Boolean selection)
+{
+    XTextProperty prop = { (unsigned char *)value, type, format, length };
+    Boolean accepted;
+
+    if (_XmGetFocusPolicy(w) == XmEXPLICIT)
+        (void) XmProcessTraversal(w, XmTRAVERSE_CURRENT);
+
+    accepted = sendPaste(w, &prop, selection);
+    XtFree((char *)value);
+    return accepted;
+}
+
 /*ARGSUSED*/
 static void
-handleTargets
-(
-    Widget          w,
-    XtPointer       closure,
-    Atom           *selType,
-    Atom           *type,
-    XtPointer       value,
-    unsigned long  *length,
-    int            *format
-)
+doHandleTargets(Widget w, XtPointer closure, Atom *seltype, Atom *type,
+                XtPointer value, unsigned long *length, int *format)
 {
-    Atom                    CS_OF_LOCALE;
-    Atom                    COMPOUND_TEXT;
-    Boolean                 supportsLocaleData;
-    Boolean                 supportsCompoundText;
-    Atom                   *atomPtr;
-    _TermSelectRec         *tmpAction;
-    _TermSelectPrimaryRec  *primSelect; 
-    char                   *abcString;
-    XTextProperty           tmpProp;
-    int                     status;
-    Atom                    targets[2];
-    int                     i;
+    (void) receivePaste(w, *type, value, *length, *format,
+                        *seltype == XA_PRIMARY);
+}
 
-    /* 
-    ** make sure we have something to do...
-    */
-    tmpAction = (_TermSelectRec *) closure;
-    if (!length || *length == 0) {
-       XtFree((char *)value);
-       value = NULL;
-       XtFree((char *)tmpAction->event);
-       XtFree((char *)tmpAction);
-       return;
-    }
+/* Select a text target from the selection owner's TARGETS reply. */
+/*ARGSUSED*/
+static void
+handleTargets(Widget w, XtPointer closure, Atom *seltype, Atom *type,
+              XtPointer value, unsigned long *length, int *format)
+{
+    _TermSelectRec *action = (_TermSelectRec *)closure;
 
-    COMPOUND_TEXT        = XmInternAtom(XtDisplay(w),"COMPOUND_TEXT", False);
-    supportsLocaleData   = False;
-    supportsCompoundText = False;
-    abcString            = "ABC";  /* characters in XPCS, so... safe */
-    atomPtr              = (Atom *)value;
+    if (*type == XA_ATOM && *format == 32 && value) {
+        Atom target = preferredTextTarget(XtDisplay(w), (Atom *)value, *length);
 
-    tmpProp.value = NULL;
-    status = XmbTextListToTextProperty(XtDisplay(w), &abcString, 1,
-                                      (XICCEncodingStyle)XTextStyle, &tmpProp);
-    if (status == Success)
-    {
-        CS_OF_LOCALE = tmpProp.encoding;
+        if (target != None)
+            XtGetSelectionValue(w, XA_PRIMARY, target, doHandleTargets, NULL,
+                                action->event->xbutton.time);
     }
-    else
-    {
-        /* 
-        ** Kludge for failure of XmbText... to 
-        ** handle XPCS characters.  Should never 
-        ** happen, but this prevents a core dump 
-        ** if X11 is broken.
-        */
-        CS_OF_LOCALE = (Atom)9999;
-    }
-    if (tmpProp.value != NULL) 
-    {
-        XFree((char *)tmpProp.value);
-    }
-
-    for (i = 0; i < *length; i++, atomPtr++)
-    {
-        if (*atomPtr == CS_OF_LOCALE)
-        {
-            supportsLocaleData = True;
-            break;
-        }
-        if (*atomPtr == COMPOUND_TEXT)
-        {
-            supportsCompoundText = True;
-        }
-    }
-    primSelect = (_TermSelectPrimaryRec *)
-                 XtMalloc((unsigned) sizeof(_TermSelectPrimaryRec));
-
-    /*
-    ** If owner and I are using the same codeset, ask for it.  If not,
-    ** and if the owner supports compound text, ask for compound text.
-    ** If not, fall back position is to ask for STRING and try to
-    ** convert it locally.
-    */
-    if (supportsLocaleData)
-    {
-        primSelect->target = targets[0] = CS_OF_LOCALE;
-    }
-    else if (supportsCompoundText)
-    {
-        primSelect->target = targets[0] = COMPOUND_TEXT;
-    }
-    else
-    {
-        primSelect->target = targets[0] = XA_STRING;
-    }
-
-    primSelect->ref_count = 1;
-    /*
-    ** Make request to call doHandleTargets() with the primary selection.
-    */
-    XtGetSelectionValue(w, XA_PRIMARY, targets[0], doHandleTargets,
-                        (XtPointer)primSelect,
-                        tmpAction->event->xbutton.time);
 
     XtFree((char *)value);
-    value = NULL;
-    XtFree((char *)tmpAction->event);
-    XtFree((char *)tmpAction);
+    XtFree((char *)action->event);
+    XtFree((char *)action);
 }
 
 static  char *
@@ -1728,7 +1669,7 @@ getString
     Widget          w,
     XmTextPosition  begin,
     XmTextPosition  end,
-    Boolean         needWideChar
+    size_t         *length
 )
 {
     DtTermPrimitiveWidget   tw         = (DtTermPrimitiveWidget) w;
@@ -1740,34 +1681,29 @@ getString
     int                   endRow,
                             endCol;
     int                   thisRow;
-    int                   numRows;
+    size_t                  span;
     char                   *buffer;
     char                   *pBuf;
-    short                   len;
-    
+    int                     len;
+
+    if (begin < 0 || end < begin)
+        return NULL;
+    span = (size_t)(end - begin);
+    /* Positions include a newline slot per row, and each cell needs at most
+       four UTF-8 bytes. XtMalloc takes a Cardinal, not a size_t. */
+    if (span > (UINT_MAX - 1) / 4)
+        return NULL;
+    buffer = XtMalloc((Cardinal)(4 * span + 1));
+    if (begin == end) {
+        *buffer = '\0';
+        *length = 0;
+        return buffer;
+    }
+
     beginRow = begin / (selectInfo->columns + 1);
     beginCol = begin - (beginRow * (selectInfo->columns + 1));
     endRow   = end / (selectInfo->columns + 1);
     endCol   = end - (endRow * (selectInfo->columns + 1));
-    numRows  = endRow - beginRow + 1;
-
-    /*
-    ** we need to store end - begin characters, a terminating byte, plus
-    ** a new line for each line...
-    **
-    ** NOTE: end - begin could result in a truncated long.
-    */
-    buffer = XtMalloc(((int)(end - begin) + 1 + numRows) * sizeof(char)
-                                      * BYTES_PER_CHAR(tpd->termBuffer));
-
-    /* 
-    ** return a null string if there is nothing to do
-    */
-    if (begin == end)
-    {
-        *buffer = 0x00;
-        return(buffer);
-    }
 
     /* 
     ** Accomodate the history buffer as necessary
@@ -1795,7 +1731,7 @@ getString
             thisRow = beginRow;
         }
         len = _DtTermPrimBufferGetText(tb, thisRow, beginCol, 
-                                       endCol - beginCol, pBuf, needWideChar);
+                                       endCol - beginCol, pBuf, False);
         pBuf += len;
     }
     else
@@ -1812,7 +1748,7 @@ getString
         }
         len = _DtTermPrimBufferGetText(tb, thisRow, beginCol, 
                                  selectInfo->columns - beginCol, pBuf,
-                                 needWideChar);
+                                 False);
         pBuf += len;
         
         if ( !_DtTermPrimBufferTestLineWrapFlag(tb,thisRow) ) { 
@@ -1838,7 +1774,7 @@ getString
             }
             len = _DtTermPrimBufferGetText(tb, thisRow, 0,
                                            selectInfo->columns , pBuf,
-                                           needWideChar);
+                                           False);
 
             pBuf += len;
             /* if (len != 0 &&  len < selectInfo->columns ) { */
@@ -1863,10 +1799,11 @@ getString
             thisRow = endRow;
         }
         len = _DtTermPrimBufferGetText(tb, thisRow, 0, endCol, pBuf, 
-                                       needWideChar);
+                                       False);
         pBuf += len;
     }    
-    *pBuf = 0x00;
+    *pBuf = '\0';
+    *length = (size_t)(pBuf - buffer);
 
     return(buffer);
 }
@@ -1916,155 +1853,82 @@ _DtTermPrimSelectConvert
     int            *format
 )
 {
-    Atom  TARGETS        = XmInternAtom(XtDisplay(w), "TARGETS",         False);
-    Atom  CS_OF_LOCALE;
-    Atom  COMPOUND_TEXT  = XmInternAtom(XtDisplay(w), "COMPOUND_TEXT",   False);
-    Atom  TEXT          = XmInternAtom(XtDisplay(w), "TEXT",            False);
-    Atom MOTIF_DROP = XmInternAtom(XtDisplay(w), "_MOTIF_DROP", False);
-    int     maxTargets  = 10;
-    int     targetCount;
-    int     status;
-    Widget widget;
-    Boolean ownPrimary;
-    XmTextPosition begin;
-    XmTextPosition end;
-    char           *tmpValue;
-    char           *tmpString = "ABC";  /* characters in XPCS, so... safe */
-    XTextProperty   tmpProp;
-    XtPointer c_ptr;
-    Arg args[1];
-    Debug('c', fprintf(stderr, ">>_DtTermPrimSelectConvert() starting\n"));
+    Display *display = XtDisplay(w);
+    Atom utf8 = XmInternAtom(display, "UTF8_STRING", False);
+    Atom motifDrop = XmInternAtom(display, "_MOTIF_DROP", False);
+    Atom targetsAtom = XmInternAtom(display, "TARGETS", False);
+    Widget widget = w;
+    XmTextPosition begin, end;
+    char *text;
+    size_t textLength;
+    XICCEncodingStyle style;
+    XTextProperty prop = {0};
+    int status;
 
-    if (*selection == MOTIF_DROP) {
-       XtSetArg(args[0], XmNclientData, &c_ptr);
-       XtGetValues(w, args, 1);
-       widget = (Widget)c_ptr;
-    } else
-       widget = w;
-
-    if (widget == NULL) return False;
-
-    tmpProp.value = NULL;
-    status = XmbTextListToTextProperty(XtDisplay(widget), &tmpString, 1,
-				(XICCEncodingStyle)XTextStyle, &tmpProp);
-    if (status == Success)
-    {
-        CS_OF_LOCALE = tmpProp.encoding;
-    }
-    else
-    {
-        /*
-        ** XmbTextList... SHOULD never fail for
-        ** XPCS character.  But if it does, this
-	** prevents a core dump.
-	*/
-        CS_OF_LOCALE = (Atom) 9999;
+    if (*selection == motifDrop) {
+        widget = NULL;
+        XtVaGetValues(w, XmNclientData, &widget, NULL);
+    } else if (*selection != XA_PRIMARY) {
+        return False;
     }
 
-    if (tmpProp.value != NULL)
-    	XFree((char *) tmpProp.value);
+    if (!widget || !_DtTermPrimSelectGetSelection(widget, &begin, &end))
+        return False;
 
+    if (*target == targetsAtom) {
+        Atom *targets = (Atom *)XtMalloc((1 + MAX_TEXT_TARGETS) * sizeof(Atom));
 
-    if (*selection == XA_PRIMARY || *selection == MOTIF_DROP)
-    {
-        ownPrimary = _DtTermPrimSelectGetSelection(widget, &begin, &end);
-    }
-    else
-    {
-        return(False);
-    }
-
-    if (*target == TARGETS)
-    {
-        Atom *targets = (Atom *)XtMalloc((unsigned)(maxTargets * sizeof(Atom)));
-
-        /* 
-        ** Xt should take care of TIME_STAMP for us.
-        */
-        targetCount = 0;    
-        *value     = (XtPointer)targets;
-        *targets++ = TARGETS;           targetCount++;
-	if (!isDebugFSet('s', 1)) {
-	    *targets++ = COMPOUND_TEXT;     targetCount++;
-	}
-	if (!isDebugFSet('s', 2)) {
-	    *targets++ = CS_OF_LOCALE;      targetCount++;
-	}
-	if (!isDebugFSet('s', 3)) {
-	    *targets++ = TEXT;              targetCount++;
-	}
-	if (!isDebugFSet('s', 4)) {
-	    *targets++ = XA_STRING;         targetCount++;
-	}
-        *type   = XA_ATOM;
-        *length = (targetCount * sizeof(Atom)) >> 2; /* convert to work count */
+        targets[0] = targetsAtom;
+        *length = 1 + textTargets(display, targets + 1, True);
+        *value = (XtPointer)targets;
+        *type = XA_ATOM;
         *format = 32;
+        return True;
     }
-    else if (!ownPrimary)
-    {
-       return(False);
-    }  
-    else if ((*target == XA_STRING && !isDebugFSet('s', 4)) || 
-             (*target == COMPOUND_TEXT && !isDebugFSet('s', 1)))
-    {
-      tmpValue  = getString(widget, begin, end, False);
-      tmpProp.value = NULL;
-        if ((*target == XA_STRING) && !isDebugFSet('s', 4)) {
-            *type     = (Atom) XA_STRING;
-            *format   = 8;
-            status  = XmbTextListToTextProperty(XtDisplay(widget), &tmpValue, 1,
-					  (XICCEncodingStyle)XStringStyle, 
-					  &tmpProp);
-        }
-        else if ((*target == COMPOUND_TEXT) && !isDebugFSet('s',1)) {
-            *type    = COMPOUND_TEXT;
-            *format  = 8;
-            status  = XmbTextListToTextProperty(XtDisplay(widget), &tmpValue, 1,
-					  (XICCEncodingStyle)XCompoundTextStyle,
-					  &tmpProp);
-        }
-        XtFree(tmpValue);
-        if (status == Success || status > 0)
-        {
-            /*
-            ** NOTE: casting tmpProp.nitems could result in a truncated long.
-            */
-	    if (tmpProp.nitems > 0)
-              *value  = (XtPointer) XtMalloc((unsigned)tmpProp.nitems);
-	    else
-              *value  = (XtPointer) XtMalloc(1);
 
-            *length = tmpProp.nitems;
-            memcpy((void*)*value, (void*)tmpProp.value,
-                   (unsigned)tmpProp.nitems);
-	    if (tmpProp.value != NULL)
-            	XFree((char*)tmpProp.value);
-        }
-        else
-        {
-            *value  = NULL;
-            *length = 0;
-	    if (tmpProp.value != NULL)
-            	XFree((char*)tmpProp.value);
-            return(False);
-        }
-    }
-    else if (((*target == CS_OF_LOCALE) && !isDebugFSet('s', 2)) ||
-             (*target == TEXT  && !isDebugFSet('s', 3)))
-    {
-        *type   = CS_OF_LOCALE;
+    if (*target == utf8) {
+        text = getString(widget, begin, end, &textLength);
+        if (!text)
+            return False;
+        *value = (XtPointer)text;
+        *length = textLength;
+        *type = utf8;
         *format = 8;
-        *value  = (XtPointer)getString(widget, begin, end, False);
-        *length = strlen((char*) *value);
-    } 
-   else
-   {
-      *value  =  NULL;
-      *length = 0;
-      return(False);
-   }
-    Debug('c', fprintf(stderr, ">>_DtTermPrimSelectConvert() exiting\n"));
-    return(True);
+        return True;
+    }
+
+    if (*target == XA_STRING && !isDebugFSet('s', 4))
+        style = XStringStyle;
+    else if (*target == XmInternAtom(display, "COMPOUND_TEXT", False) &&
+            !isDebugFSet('s', 1))
+        style = XCompoundTextStyle;
+    else if (*target == XmInternAtom(display, "TEXT", False) &&
+            !isDebugFSet('s', 3))
+        style = XStdICCTextStyle;
+    else if (*target != None && !isDebugFSet('s', 2) &&
+            *target == localeTextTarget(display))
+        style = XTextStyle;
+    else
+        return False;
+
+    text = getString(widget, begin, end, &textLength);
+    if (!text)
+        return False;
+    status = Xutf8TextListToTextProperty(display, &text, 1, style, &prop);
+    XtFree(text);
+    if (status < Success || !prop.value || prop.nitems > UINT_MAX) {
+        if (prop.value)
+            XFree(prop.value);
+        return False;
+    }
+
+    *value = XtMalloc(prop.nitems ? (Cardinal)prop.nitems : 1);
+    memcpy(*value, prop.value, prop.nitems);
+    *length = prop.nitems;
+    *type = prop.encoding;
+    *format = prop.format;
+    XFree(prop.value);
+    return True;
 }
 
 void
@@ -2363,25 +2227,23 @@ DropTransferCallback(
         unsigned long *length,
         int *format )
 {
-    _DtTermDropTransferRec *transfer_rec = (_DtTermDropTransferRec *) closure;
-    DtTermPrimitiveWidget   tw   = (DtTermPrimitiveWidget)transfer_rec->widget;
+    _DtTermDropTransferRec *transfer_rec = (_DtTermDropTransferRec *)closure;
 
-     /* When type = NULL, we are assuming a DELETE request has been requested */
-    if (*type == 0) {
-      if (value) {
-           XtFree((char *)value);
-           value = NULL;
-        }
-      return;
-     }
-    doHandleTargets((Widget)tw,NULL,seltype,type,value,length,format) ;
+    if (*type == None) {  /* completion of the DELETE request */
+        XtFree((char *)value);
+        return;
+    }
+    if (!receivePaste(transfer_rec->widget, *type, value, *length, *format,
+                      False)) {
+        XtVaSetValues(w, XmNtransferStatus, XmTRANSFER_FAILURE, NULL);
+        return;
+    }
     if (transfer_rec->move) {
-       XmDropTransferEntryRec transferEntries[1];
+        XmDropTransferEntryRec transfer;
 
-       transferEntries[0].client_data = (XtPointer) transfer_rec;
-       transferEntries[0].target = XmInternAtom(XtDisplay(w),"DELETE",
-                                                False);
-       XmDropTransferAdd(w, transferEntries, 1);
+        transfer.client_data = (XtPointer)transfer_rec;
+        transfer.target = XmInternAtom(XtDisplay(w), "DELETE", False);
+        XmDropTransferAdd(w, &transfer, 1);
     }
 }
 
@@ -2437,123 +2299,48 @@ DropDestroyCB(
 static void
 HandleDrop( Widget w, XmDropProcCallbackStruct *cb )
 {
-    Widget drag_cont, initiator;
-    /* XmTextWidget tw = (XmTextWidget) w;  */
-    Cardinal numExportTargets, n;
-    Atom *exportTargets;
-    Arg args[10];
-    XtCallbackRec *dropDestroyCB, *dd_cb;
+    Widget drag = cb->dragContext;
+    Cardinal numExportTargets = 0;
+    Atom *exportTargets = NULL;
+    Atom target = None;
+    XmDropTransferEntryRec transfer;
+    Arg args[4];
+    Cardinal n = 0;
+    XtCallbackRec *destroy;
     dropDestroyCBClientData *clientData;
 
-    clientData = (dropDestroyCBClientData *) XtMalloc(sizeof(dropDestroyCBClientData));
-    dropDestroyCB = dd_cb = (XtCallbackRec *) XtMalloc(2 * sizeof (XtCallbackRec));
+    XtVaGetValues(drag, XmNexportTargets, &exportTargets,
+                  XmNnumExportTargets, &numExportTargets, NULL);
+    if (exportTargets && (cb->operation & (XmDROP_COPY | XmDROP_MOVE)))
+        target = preferredTextTarget(XtDisplay(w), exportTargets,
+                                     numExportTargets);
 
-    clientData->dropDestroyCB = dropDestroyCB;
-    dd_cb->callback = DropDestroyCB;
-    dd_cb->closure = NULL;
-    dd_cb++;
-    dd_cb->callback = (XtCallbackProc) NULL;
-    dd_cb->closure = NULL;    
+    clientData = (dropDestroyCBClientData *)XtMalloc(sizeof(*clientData));
+    destroy = (XtCallbackRec *)XtCalloc(2, sizeof(*destroy));
+    destroy[0].callback = DropDestroyCB;
+    destroy[0].closure = (XtPointer)clientData;
+    clientData->dropDestroyCB = destroy;
+    clientData->transfer_rec = NULL;
 
-    drag_cont = cb->dragContext;
+    if (target != None) {
+        _DtTermDropTransferRec *rec =
+            (_DtTermDropTransferRec *)XtMalloc(sizeof(*rec));
 
-    n = 0;
-    XtSetArg(args[n], XmNsourceWidget, &initiator); n++;
-    XtSetArg(args[n], XmNexportTargets, &exportTargets); n++;
-    XtSetArg(args[n], XmNnumExportTargets, &numExportTargets); n++;
-    XtGetValues((Widget) drag_cont, args, n);
-
-     {
-       XmDropTransferEntryRec transferEntries[2];
-       XmDropTransferEntryRec *transferList = NULL;
-       Atom TEXT = XmInternAtom(XtDisplay(w), "TEXT", False);
-       Atom COMPOUND_TEXT = XmInternAtom(XtDisplay(w), "COMPOUND_TEXT", False);
-       Atom CS_OF_LOCALE;
-       char * tmp_string = "ABC"; /* these are characters in XPCS, so... safe */
-       XTextProperty tmp_prop;
-       _DtTermDropTransferRec *transfer_rec; 
-       Cardinal numTransfers = 0;
-       Boolean locale_found = False;
-       Boolean c_text_found = False;
-       Boolean string_found = False;
-       Boolean text_found = False;
-       int status;
-
-       tmp_prop.value = NULL;
-
-       status = XmbTextListToTextProperty(XtDisplay(w), &tmp_string, 1,
-                                      (XICCEncodingStyle)XTextStyle, &tmp_prop);
-       if (status == Success)
-          CS_OF_LOCALE = tmp_prop.encoding;
-       else
-          CS_OF_LOCALE = 99999; /* XmbTextList... should never fail for XPCS
-                                 * characters.  But just in case someones
-                                 * Xlib is broken, this prevents a core dump.
-                                 */
-
-       if (tmp_prop.value != NULL) XFree((char *)tmp_prop.value);
-
-      /* intialize data to send to drop transfer callback  */
-       transfer_rec = (_DtTermDropTransferRec *)
-                       XtMalloc(sizeof(_DtTermDropTransferRec));
-       clientData->transfer_rec = transfer_rec;
-       transfer_rec->widget = w;
-     /*  don't actually need all of this for dtterm - it was from Text widget
-      *transfer_rec->insert_pos = insert_pos;
-      *transfer_rec->num_chars = 0;
-      *transfer_rec->timestamp = cb->timeStamp;
-      *
-      */
-
-      if (cb->operation & XmDROP_MOVE) {
-         transfer_rec->move = True;
-      } else {
-         transfer_rec->move = False;
-      }
-
-       transferEntries[0].client_data = (XtPointer) transfer_rec; 
-       transferList = transferEntries;
-       numTransfers = 1;
-
-       for (n = 0; n < numExportTargets; n++) {
-         if (exportTargets[n] == CS_OF_LOCALE) {
-            transferEntries[0].target = CS_OF_LOCALE;
-            locale_found = True;
-            break;
-         }
-         if (exportTargets[n] == COMPOUND_TEXT) c_text_found = True;
-         if (exportTargets[n] == XA_STRING) string_found = True;
-         if (exportTargets[n] == TEXT) text_found = True;
-       }
-
-       n = 0;
-       if (locale_found || c_text_found || string_found || text_found) {
-         if (!locale_found) {
-            if (c_text_found)
-               transferEntries[0].target = COMPOUND_TEXT;
-            else if (string_found)
-               transferEntries[0].target = XA_STRING;
-            else
-               transferEntries[0].target = TEXT;
-         }
-
-         if ( cb->operation & (XmDROP_COPY|XmDROP_MOVE) ) {
-                XtSetArg(args[n], XmNdropTransfers, transferList); n++;
-                XtSetArg(args[n], XmNnumDropTransfers, numTransfers); n++;
-         } else {
-                XtSetArg(args[n], XmNtransferStatus, XmTRANSFER_FAILURE); n++;
-                XtSetArg(args[n], XmNnumDropTransfers, 0); n++;
-         }
-       } else {
-         XtSetArg(args[n], XmNtransferStatus, XmTRANSFER_FAILURE); n++;
-         XtSetArg(args[n], XmNnumDropTransfers, 0); n++;
-       }
-       dropDestroyCB->closure = (XtPointer) clientData; 
-       XtSetArg(args[n], XmNdestroyCallback, dropDestroyCB); n++;
-       XtSetArg(args[n], XmNtransferProc, DropTransferCallback); n++;
+        clientData->transfer_rec = rec;
+        rec->widget = w;
+        rec->move = (cb->operation & XmDROP_MOVE) != 0;
+        transfer.client_data = (XtPointer)rec;
+        transfer.target = target;
+        XtSetArg(args[n], XmNdropTransfers, &transfer); n++;
+        XtSetArg(args[n], XmNnumDropTransfers, 1); n++;
+    } else {
+        XtSetArg(args[n], XmNtransferStatus, XmTRANSFER_FAILURE); n++;
+        XtSetArg(args[n], XmNnumDropTransfers, 0); n++;
     }
+    XtSetArg(args[n], XmNdestroyCallback, destroy); n++;
+    XtSetArg(args[n], XmNtransferProc, DropTransferCallback); n++;
     SetDropContext(w);
-    XmDropTransferStart(drag_cont, args, n);
+    XmDropTransferStart(drag, args, n);
 }
 
 /* ARGSUSED */
@@ -2580,34 +2367,13 @@ static void
 RegisterDropSite(
         Widget w )
 {
-    Atom targets[4];
-    Arg args[10];
-    int n;
-    char * tmp_string = "ABC";  /* these are characters in XPCS, so... safe */
-    XTextProperty tmp_prop;
-    int status = 0;
+    Atom targets[MAX_TEXT_TARGETS];
+    Cardinal count = textTargets(XtDisplay(w), targets, False);
+    Arg args[3];
+    Cardinal n = 0;
 
-    tmp_prop.value = NULL;
-    status = XmbTextListToTextProperty(XtDisplay(w), &tmp_string, 1,
-                                      (XICCEncodingStyle)XTextStyle, &tmp_prop);
-    if (status == Success)
-       targets[0] = tmp_prop.encoding;
-    else
-       targets[0] = 99999; /* XmbTextList... should never fail for XPCS
-                            * characters.  But just in case someones
-                            * Xlib is broken, this prevents a core dump.
-                            */
-
-    if (tmp_prop.value != NULL) XFree((char *)tmp_prop.value);
-
-    targets[1] = XmInternAtom(XtDisplay(w), "COMPOUND_TEXT", False);
-    targets[2] = XA_STRING;
-    targets[3] = XmInternAtom(XtDisplay(w), "TEXT", False);
-
-    n = 0;
     XtSetArg(args[n], XmNimportTargets, targets); n++;
-    XtSetArg(args[n], XmNnumImportTargets, 4); n++;
-    /* XtSetArg(args[n], XmNdragProc, DragProcCallback); n++; */
+    XtSetArg(args[n], XmNnumImportTargets, count); n++;
     XtSetArg(args[n], XmNdropProc, DropProcCallback); n++;
     XmDropSiteRegister(w, args, n);
 }
@@ -2626,32 +2392,11 @@ StartDrag(
         Cardinal *num_params )
 {
     DtTermPrimitiveWidget  tw = (DtTermPrimitiveWidget) w;
-    Atom targets[4];
-    char * tmp_string = "ABC";  /* these are characters in XPCS, so... safe */
-    XTextProperty tmp_prop;
-    int status = 0;
-    Cardinal num_targets = 0;
+    Atom targets[MAX_TEXT_TARGETS];
+    Cardinal num_targets = textTargets(XtDisplay(w), targets, True);
     Widget drag_icon;
     Arg args[10];
     int n = 0;
-
-    tmp_prop.value = NULL;
-    status = XmbTextListToTextProperty(XtDisplay(w), &tmp_string, 1,
-                                      (XICCEncodingStyle)XTextStyle, &tmp_prop);
-    if (status == Success)
-       targets[num_targets++] = tmp_prop.encoding;
-    else
-       targets[num_targets++] = 99999; /* XmbTextList...  should never fail
-                                        * for XPCS characters.  But just in
-                                        * case someones Xlib is broken,
-                                        * this prevents a core dump.
-                                        */
-
-    if (tmp_prop.value != NULL) XFree((char *)tmp_prop.value);
-
-    targets[num_targets++] = XmInternAtom(XtDisplay(w), "COMPOUND_TEXT", False);
-    targets[num_targets++] = XA_STRING;
-    targets[num_targets++] = XmInternAtom(XtDisplay(w), "TEXT", False);
 
     drag_icon = (Widget) XmeGetTextualDragIcon(w);
 
@@ -2724,79 +2469,59 @@ _DtTermPrimSelectCopyClipboard
     Time copy_time
 )
 {
-    XmTextPosition begin;
-    XmTextPosition end;
-
-    char *selected_string = NULL;                  /* text selection */
-    long item_id = 0L;                 	           /* clipboard item id */
-    long data_id = 0L;                             /* clipboard data id */
-    int status;                                    /* clipboard status  */
-    XmString clip_label;
-    XTextProperty tmp_prop;
+    XmTextPosition begin, end;
     Display *display = XtDisplay(w);
     Window window = XtWindow(w);
-    char *atom_name;
+    char *selected;
+    size_t length;
+    long itemId = 0, dataId = 0;
+    XmString label;
+    XTextProperty prop = {0};
+    int status;
 
-    if ( _DtTermPrimSelectGetSelection(w, &begin, &end) && begin != end ) {
-      selected_string = getString(w, begin, end, False);
-     }
-    /*
-     * Using the Xm clipboard facilities,
-     * copy the selected text to the clipboard
-     */
-    tmp_prop.value = NULL;
-    if (selected_string != NULL) {
-       clip_label = XmStringCreateLocalized ("XM_TERM");
-       /* start copy to clipboard */
-       status = XmClipboardStartCopy(display, window, clip_label, copy_time,
-		       w, NULL, &item_id);
+    if (!_DtTermPrimSelectGetSelection(w, &begin, &end) || begin == end)
+        return False;
+    selected = getString(w, begin, end, &length);
+    if (!selected)
+        return False;
 
-       if (status != ClipboardSuccess) {
-         XtFree(selected_string);
-         XmStringFree(clip_label);
-         return False;
-       }
- 
-       status = XmbTextListToTextProperty(display, &selected_string, 1,
-	                    (XICCEncodingStyle)XStdICCTextStyle,
-			    &tmp_prop);
+    label = XmStringCreateLocalized("XM_TERM");
+    status = XmClipboardStartCopy(display, window, label, copy_time, w,
+                                  NULL, &itemId);
+    XmStringFree(label);
+    if (status != ClipboardSuccess) {
+        XtFree(selected);
+        return False;
+    }
 
-       if (status != Success && status <= 0) {
-          XmClipboardCancelCopy(display, window, item_id);
-          XtFree(selected_string);
-          XmStringFree(clip_label);
-          return False;
+    status = XmClipboardCopy(display, window, itemId, "UTF8_STRING", selected,
+                             length, 0, &dataId);
+    if (status != ClipboardSuccess) {
+        XmClipboardCancelCopy(display, window, itemId);
+        XtFree(selected);
+        return False;
+    }
+
+    /* Legacy clipboard data is best effort; the UTF-8 copy stands on its own. */
+    if (Xutf8TextListToTextProperty(display, &selected, 1, XStdICCTextStyle,
+                                  &prop) >= Success && prop.value &&
+            prop.encoding != XmInternAtom(display, "UTF8_STRING", False)) {
+        char *format = XGetAtomName(display, prop.encoding);
+
+        if (format) {
+            (void) XmClipboardCopy(display, window, itemId, format, prop.value,
+                                   prop.nitems, 0, &dataId);
+            XFree(format);
         }
+    }
+    if (prop.value)
+        XFree(prop.value);
+    XtFree(selected);
 
-       atom_name = XGetAtomName(display, tmp_prop.encoding);
-
-       /* move the data to the clipboard */
-       status = XmClipboardCopy(display, window, item_id, atom_name,
-	          (XtPointer)tmp_prop.value, tmp_prop.nitems,
-		  0, &data_id);
-
-       XtFree(atom_name);
-
-       if (status != ClipboardSuccess) {
-            XmClipboardCancelCopy(display, window, item_id);
-            XFree((char*)tmp_prop.value);
-            XmStringFree(clip_label);
-            return False;
-        }
-
-       /* end the copy to the clipboard */
-       status = XmClipboardEndCopy (display, window, item_id);
-
-       XtFree((char*)tmp_prop.value);
-       XmStringFree(clip_label);
-
-       if (status != ClipboardSuccess) return False;
-     } else
-         return False;
-
-   if (selected_string!=NULL) 
-	XtFree(selected_string);
-   return True;
+    status = XmClipboardEndCopy(display, window, itemId);
+    if (status != ClipboardSuccess)
+        XmClipboardCancelCopy(display, window, itemId);
+    return status == ClipboardSuccess;
 }
 
 /* This is the event interface for copy clipboard */
@@ -2822,114 +2547,44 @@ _DtTermPrimSelectPasteClipboard
       Widget w 
 )
 {
-      int status;                                /* clipboard status        */
-      char * buffer;                             /* temporary text buffer   */
-      unsigned long length;                      /* length of buffer        */
-      unsigned long outlength = 0L;              /* length of bytes copied  */
-      long private_id = 0L;                      /* id of item on clipboard */
-      XmTextBlockRec block;
-      Display *display = XtDisplay(w);
-      Window window = XtWindow(w);
-      Boolean get_ct = False;
-      XTextProperty tmp_prop;
-      int malloc_size = 0;
-      int num_vals;
-      char **tmp_value;
-      char * total_tmp_value = NULL;
-      int i;
+    static const char *const formats[] = { "UTF8_STRING", "COMPOUND_TEXT", "STRING" };
+    Display *display = XtDisplay(w);
+    Window window = XtWindow(w);
+    size_t i;
 
-      status = XmClipboardInquireLength(display, window, "STRING", &length);
+    for (i = 0; i < XtNumber(formats); i++) {
+        char *format = (char *)formats[i];
+        unsigned long length = 0, outlength = 0;
+        long privateId = 0;
+        XTextProperty prop;
+        Boolean accepted = False;
+        int status = XmClipboardInquireLength(display, window, format, &length);
 
-      if (status == ClipboardNoData || length == 0) {
-         status = XmClipboardInquireLength(display, window, "COMPOUND_TEXT",
-					   &length);
-         if (status == ClipboardNoData || length == 0) return False;
-         get_ct = True;
-      }
+        if (status == ClipboardNoData || (status == ClipboardSuccess && !length))
+            continue;
+        if (status != ClipboardSuccess || length > UINT_MAX)
+            return False;
 
-      /* malloc length of clipboard data */
-      buffer = XtMalloc((unsigned) length);
-
-      if (!get_ct) {
-         status = XmClipboardRetrieve(display, window, "STRING", buffer,
-				       length, &outlength, &private_id);
-      } else {
-         status = XmClipboardRetrieve(display, window, "COMPOUND_TEXT",
-				       buffer, length, &outlength, &private_id);
-      }
-
-
-      if (status != ClipboardSuccess) {
-	XmClipboardEndRetrieve(display, window);
-	XtFree(buffer);
-        return False;
-      }
-
-      tmp_prop.value = (unsigned char *) buffer;
-      if (!get_ct)
-         tmp_prop.encoding = XA_STRING;
-      else
-	 tmp_prop.encoding = XmInternAtom(display, "COMPOUND_TEXT", False);
-
-      tmp_prop.format = 8;
-      tmp_prop.nitems = outlength;
-      num_vals = 0;
-
-      status = XmbTextPropertyToTextList(display, &tmp_prop, &tmp_value,
-					 &num_vals);
-
-     /* if no conversions, num_vals doesn't change */
-      if (num_vals && (status == Success || status > 0)) {
-	 for (i = 0; i < num_vals ; i++)
-	     malloc_size += strlen(tmp_value[i]);
-
-	 total_tmp_value = XtMalloc ((unsigned) malloc_size + 1);
-	 total_tmp_value[0] = '\0';
-	 for (i = 0; i < num_vals ; i++)
-	    strcat(total_tmp_value, tmp_value[i]);
-	 block.ptr = total_tmp_value;
-	 block.length = strlen(total_tmp_value);
-	 block.format = XmFMT_8_BIT;
-	 XFreeStringList(tmp_value);
-      } else {
-	 malloc_size = 1; /* to force space to be freed */
-	 total_tmp_value = XtMalloc ((unsigned)1);
-	 *total_tmp_value = '\0';
-	 block.ptr = total_tmp_value;
-	 block.length = 0;
-	 block.format = XmFMT_8_BIT;
-      }
-
-      /* add new text */
-      if ( block.length )
-       {
-         char  *pChar, *pCharEnd, *pCharFollow;
-
-         pCharEnd    = block.ptr + block.length;
-         pCharFollow = (char *)block.ptr;
-
-         for (pChar = (char *)block.ptr; pChar < pCharEnd; pChar++)
-         {
-             if (*pChar == '\n')
-             {
-                 *pChar = '\r';
-                 DtTermSubprocSend(w, (unsigned char *) pCharFollow,
-                               pChar - pCharFollow + 1);
-                 pCharFollow = pChar + 1;
-             }
-         }
-         if (pCharFollow < pCharEnd)
-         {
-             DtTermSubprocSend(w, (unsigned char *) pCharFollow,
-                           pCharEnd - pCharFollow);
-         }
-      }
-     XtFree(buffer);
-     if (malloc_size != 0) XtFree(total_tmp_value);
-
-     (void) _DtTermPrimCursorOn(w);
-     
-     return True;
+        prop.value = (unsigned char *)XtMalloc((Cardinal)length);
+        status = XmClipboardRetrieve(display, window, format, prop.value,
+                                     length, &outlength, &privateId);
+        if (status == ClipboardSuccess && outlength <= length) {
+            prop.encoding = XmInternAtom(display, format, False);
+            prop.format = 8;
+            prop.nitems = outlength;
+            accepted = sendPaste(w, &prop, True);
+        }
+        XtFree((char *)prop.value);
+        if (status == ClipboardNoData)
+            continue;
+        if (status != ClipboardSuccess || outlength > length)
+            return False;
+        if (accepted) {
+            (void) _DtTermPrimCursorOn(w);
+            return True;
+        }
+    }
+    return False;
 }
 
 /* This is the event interface for paste clipboard */

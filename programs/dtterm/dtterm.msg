@@ -134,6 +134,9 @@ $ DO NOT TRANSLATE Messages 37 or 41 ("End-of-list")
 52 usage:\n
 53 \t%s [-options ...] [-e command args]\n\n
 54 where options include:\n
+55 -fa face			Fontconfig name for scalable text
+56 -fs points			scalable font size (4 to 72 points)
+57 -theme name			color theme: default, dark, or light
 
 $set 3
 $ ****** Module: TermFunction.c
@@ -310,6 +313,18 @@ $ Current CDE Help menu
 81 H
 82 About Terminal
 83 About Terminal
+
+$   Edit menu (continued)
+84 Clear Scrollback
+
+$   Options menu (continued)
+85 Color Theme
+86 Default
+87 Dark
+88 Light
+89 Scalable Font...
+90 Fontconfig name and size (e.g. monospace:size=12)
+91 Use Bitmap Font
 
 $set 9
 $ ****** Module: TermTerminalDialog.c

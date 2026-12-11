@@ -91,14 +91,6 @@ if NETBSD
 XBINDIR = /usr/X11R7/bin
 endif
 
-if SOLARIS
-XBINDIR = /usr/bin/X11
-dtlogin_LDADD += -lgen -lresolv -lbsm -lcmd
-dtgreet_LDADD += -lgen -lresolv -lbsm -lcmd
-dtchooser_LDADD += -lgen -lresolv -lbsm -lcmd
-dtlogin_SOURCES += solaris.c
-endif
-
 if HAVE_SYSTEMD
 systemdsystemunit_DATA = dtlogin.service
 endif

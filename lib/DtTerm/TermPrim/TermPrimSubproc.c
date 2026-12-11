@@ -545,13 +545,7 @@ _DtTermPrimSubprocExec(Widget		  w,
 	** DT-specific environment variables that were added before
 	** we...
 	*/
-#if defined(HPVUE)
-#if       (OSMINORVERSION > 01)
-	(void) VuEnvControl(VUE_ENV_RESTORE_PRE_VUE);
-#endif /* (OSMINORVERSION > 01) */
-#else   /* (HPVUE) */  
 	(void) _DtEnvControl(DT_ENV_RESTORE_PRE_DT);
-#endif  /* (HPVUE) */  
             
 	/*
 	** set a few environment variables of our own...

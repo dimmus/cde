@@ -159,24 +159,13 @@ StartServerOnce( struct display *d )
 	    Debug ("'%s' ", *f);
 	Debug ("\n");
 
-	/*
-         *  set the permissions on  console devices to  pseudo-user.
-         *  run the server as a pseudo-user, not root...
-         */
-#ifdef sun
-        if (solaris_setdevperm(d->gettyLine, puser.pw_uid, puser.pw_gid) == 0)
-             Debug ("Unable to set permissions on console devices ..\n");
-        else {
-#endif
-             if(-1 == setgid (puser.pw_gid)) {
-                  Debug ("setgid() failed setting %d\n", puser.pw_gid);
-             }
-             if(-1 == setuid (puser.pw_uid)) {
-                  Debug ("setuid() failed setting %d\n", puser.pw_uid);
-             }
-#ifdef sun
-        }
-#endif
+	/* Run the server as a pseudo-user, not root. */
+	if (-1 == setgid (puser.pw_gid)) {
+	    Debug ("setgid() failed setting %d\n", puser.pw_gid);
+	}
+	if (-1 == setuid (puser.pw_uid)) {
+	    Debug ("setuid() failed setting %d\n", puser.pw_uid);
+	}
 
 	/*
 	 *  build the server environment (if any)...

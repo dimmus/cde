@@ -171,8 +171,7 @@ _DtTermBufferCreateBuffer
     
     if (newTB)
     {
-        VALUE_LIST(newTB) = (enhValues) malloc(NUM_ENHANCEMENT_FIELDS *
-					       sizeof(enhValue));
+        VALUE_LIST(newTB) = calloc(NUM_ENHANCEMENT_FIELDS, sizeof(enhValue));
 
 	if (!VALUE_LIST(newTB))
 	{
@@ -695,10 +694,10 @@ _DtTermSetEnhancement
         enhState->field   = value & FIELD_MASK;
         break;
       case enhFgColor:
-        enhState->fgColor = value & COLOR_MASK;
+        enhState->fgColor = value & TERM_COLOR_MASK;
         break;
       case enhBgColor:
-        enhState->bgColor = value & COLOR_MASK;
+        enhState->bgColor = value & TERM_COLOR_MASK;
         break;
       case enhFont:
         enhState->font    = value & FONT_MASK;
@@ -796,8 +795,8 @@ _DtTermGetEnhancement
     *values                    = (VALUE_LIST(tb));
     (*values)[(int)enhVideo  ] = (enh->video   & VIDEO_MASK);
     (*values)[(int)enhField  ] = (enh->field   & FIELD_MASK);
-    (*values)[(int)enhFgColor] = (enh->fgColor & COLOR_MASK);
-    (*values)[(int)enhBgColor] = (enh->bgColor & COLOR_MASK);
+    (*values)[(int)enhFgColor] = (enh->fgColor & TERM_COLOR_MASK);
+    (*values)[(int)enhBgColor] = (enh->bgColor & TERM_COLOR_MASK);
     (*values)[(int)enhFont   ] = (enh->font    & FONT_MASK );
 
     /*
@@ -840,8 +839,8 @@ _DtTermGetEnhancement
             {
                 if (((*values)[(int)enhVideo  ] != (enh->video   & VIDEO_MASK))||
                     ((*values)[(int)enhField  ] != (enh->field   & FIELD_MASK))||
-                    ((*values)[(int)enhFgColor] != (enh->fgColor & COLOR_MASK))||
-                    ((*values)[(int)enhBgColor] != (enh->bgColor & COLOR_MASK))||
+                    ((*values)[(int)enhFgColor] != (enh->fgColor & TERM_COLOR_MASK))||
+                    ((*values)[(int)enhBgColor] != (enh->bgColor & TERM_COLOR_MASK))||
                     ((*values)[(int)enhFont   ] != (enh->font    & FONT_MASK ))  )
                 {
                     /*
@@ -1043,8 +1042,8 @@ _DtTermValidateEnhancements
             {
                 fprintf(stderr, "Color enhancements don't match:");
                 fprintf(stderr, "    row : %3.3d, col : %3.3d\n", row, col);
-                fprintf(stderr, "    refEnh.color : %d\n", (int)(refEnh.color  & COLOR_MASK));
-                fprintf(stderr, "    thisEnh->color: %d\n", (int)(thisEnh->color & COLOR_MASK));
+                fprintf(stderr, "    refEnh.color : %d\n", (int)(refEnh.color  & TERM_COLOR_MASK));
+                fprintf(stderr, "    thisEnh->color: %d\n", (int)(thisEnh->color & TERM_COLOR_MASK));
                 validatePassed = False;
             }    
             if (thisEnh->font <= 2)

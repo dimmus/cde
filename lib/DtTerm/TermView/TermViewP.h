@@ -37,6 +37,9 @@
 #include <Xm/BulletinBP.h>
 #include "TermView.h"
 
+/* Private TermView callback; call_data is the read-only string "font" or "theme". */
+#define DtNappearanceChangedCallback "appearanceChangedCallback"
+
 #ifdef	__cplusplus
 extern "C" {
 #endif	/* __cplusplus */
@@ -116,9 +119,10 @@ typedef struct _DtTermViewPart
     XtCallbackList newCallback;
     DtTermTerminalSize sizeDefault;
     DtTermTerminalSizeList sizeList;
-    char    *userFontName;
+    char    *userFontName;              /* selected bitmap name; NULL for Default */
     int currentFontToggleButtonIndex;
     Boolean sized;
+    XtCallbackList appearanceChangedCallback;
 } DtTermViewPart;
 
 /* full instance record declaration... */

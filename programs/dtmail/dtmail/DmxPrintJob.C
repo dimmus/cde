@@ -82,9 +82,6 @@
 #include <X11/Shell.h>
 #include <Xm/Xm.h>
 #include <Xm/PushB.h>
-#if 0 && defined(PRINTING_SUPPORTED)
-#include <Xm/Print.h>
-#endif /* PRINTING_SUPPORTED */
 #include "Dmx.h"
 #include "DmxPrintJob.h"
 #include "DmxPrintOptions.h"
@@ -312,76 +309,6 @@ DmxPrintJob::execute (void)
 void
 DmxPrintJob::createPrintShell (void)
 {
-#if 0 && defined(PRINTING_SUPPORTED)
-    DtMailEnv		dmxenv;
-    DtMail::Session	*d_session = theRoamApp.session()->session();
-
-    if (_pshell != NULL) return;
-
-    //
-    // Create the print shell and
-    // the print output widgets
-    //
-#ifdef PRINT_TO_VIDEO 
-    XmString	xms;
-
-    /*
-     * Create a dialog shell widget on the video display.
-     */
-    _pshell = XmCreateDialogShell(_parent->baseWidget(), "PrintVideo", NULL, 0);
-
-    _nextpage_shell = XtVaCreateWidget(
-			"PrintNextPage",
-                         topLevelShellWidgetClass,
-                         _parent->baseWidget(),
-			 XmNx, 0,
-			 XmNy, 0,
-                         NULL);
-
-    xms = XmStringCreateLocalized("Push for Next Page");
-    _nextpage_button = XtVaCreateManagedWidget(
-				"NextPageButton",
-				xmPushButtonWidgetClass,
-				_nextpage_shell,
-				XmNlabelString, xms,
-				XmNwidth, 300,
-				XmNheight, 300,
-				NULL);
-    XmStringFree(xms);
-
-    XtAddCallback(
-		_nextpage_button,
-		XmNactivateCallback, 
-		&DmxPrintJob::printOnePageCB,
-		(XtPointer) this);
-
-    XtRealizeWidget(_nextpage_shell);
-    XtManageChild(_nextpage_shell);
-#else
-    /*
-     * Create an XmPrintShell widget on the video display.
-     */
-    _pshell = XmPrintSetup(
-               	_parent->baseWidget(),
-		XpGetScreenOfContext(
-				_print_data->print_display,
-				_print_data->print_context),
-               	"Print",
-               	NULL, 0);
-
-    XtAddCallback(
-                _pshell,
-                XmNpageSetupCallback,
-		&DmxPrintJob::printOnePageCB,
-                (XtPointer) this);
-    XtAddCallback(
-                _pshell,
-                XmNpdmNotificationCallback,
-                &DmxPrintJob::pdmNotificationCB,
-                (XtPointer) this);
-#endif
-
-#endif  /* PRINTING_SUPPORTED */
 }
 
 
@@ -460,110 +387,6 @@ ok_cb(DtMailGenDialog *genDialog)
 void
 DmxPrintJob::doPrint (void)
 {
-#if 0 && defined(PRINTING_SUPPORTED)
-    DtMailEnv		dmxenv;
-    DtMail::Session	*d_session = theRoamApp.session()->session();
-    XPSaveData		dest = XPSpool;
-
-    //
-    // Notify the user that we're printing
-    //
-    if (_parent != NULL) {
-        char *buf = new char[1024];
-	char *msg = CATGETS(DT_catd, 21, 1, "Printing %s ...");
-        sprintf(buf, msg, _filename);
-        _parent->setStatus(buf);
-
-        //
-        // Register the fact that we have a print job running so
-        // dtmail will not terminate in the middle.
-        //
-        _parent->registerPendingTask();
-	delete [] buf;
-    }
-
-    //
-    // load in the messages
-    //
-    // Moved to DmxPrintJob::execute
-    //
-    //_mailbox = new DmxMailbox(_filename);
-    //_mailbox->loadMessages();
-    //_next_msg = _mailbox->firstMessage();
-
-    if (_next_msg)
-      _spool_msg_info = (DmxMsgInfo *) XtCalloc(
-					_mailbox->numMessages(),
-					sizeof(DmxMsgInfo));
-
-#ifndef PRINT_TO_VIDEO
-    if (_print_data == NULL) return;
-
-    if (_print_data->destination == DtPRINT_TO_FILE)
-      dest = XPGetData;
-
-    theRoamApp.registerActivePrintDisplay(XtDisplay(_pshell));
-    XpStartJob(XtDisplay(_pshell), dest);
-    XFlush(XtDisplay(_pshell));
-
-    if (_print_data->destination == DtPRINT_TO_FILE)
-    {
-        if (FALSE == XmPrintToFile(
-			XtDisplay(_pshell),
-			_print_data->dest_info,
-			(XPFinishProc) &DmxPrintJob::finishedPrintToFile,
-			(XPointer) this))
-        {
-            char        	*fmt = "%s\n%s:  %s";
-	    DtMailGenDialog	*genDialog;
-            char        	*appmessage = NULL;
-            char        	*message = NULL;
-            char        	*sysmessage = strerror(errno);
-            Widget		w = (Widget) this->_parent->baseWidget();
- 
-            XpCancelJob(XtDisplay(_pshell), False);
-            XFlush(XtDisplay(_pshell));
-
-	    genDialog = new DtMailGenDialog("Dialog", w);
-            appmessage = (char *) CATGETS(
-                                DT_catd, 21, 14,
-                                "'Print to File'  was unsuccessful.");
- 
-            if (NULL == sysmessage)
-            {
-                message = XtMalloc(strlen(appmessage) + 1);
-                sprintf(message, "%s", appmessage);
-            }
-            else
-            {
-                message = XtMalloc(
-                                strlen(appmessage) +
-                                strlen(sysmessage) +
-                                strlen(_print_data->dest_info) +
-                                strlen(fmt) + 1);
-                sprintf(
-			message, fmt,
-			appmessage, _print_data->dest_info, sysmessage);
-            }
- 
-            genDialog->setToErrorDialog(
-                            CATGETS(DT_catd, 21, 3, "Mailer"),
-                            message);
-#if 0
-            genDialog->post_and_return(
-                            CATGETS(DT_catd, 21, 4, "OK"),
-                            NULL);
-            delete genDialog;
-#else
-            genDialog->post((void*) genDialog, (DialogCallback) ok_cb);
-#endif
-            XtFree(message);
- 
-            this->cancel();
-        }
-    }
-#endif
-#endif  /* PRINTING_SUPPORTED */
 }
 
 
@@ -670,153 +493,6 @@ DmxPrintJob::printOnePageCB(
 			XtPointer client_data,
 			XtPointer call_data)
 {
-#if 0 && defined(PRINTING_SUPPORTED)
-    DmxPrintJob		*thisJob = (DmxPrintJob *) client_data;
-
-    XmPrintShellCallbackStruct	*pscbs = (XmPrintShellCallbackStruct*)call_data;
-    DmxMsg			*currmsg;
-    int				top = 0;
-
-    if (thisJob->_print_output == NULL)
-    {
-        
-	XtArgVal /* Dimension */	width, height;
-
-        width = 0; height=0;
-        XtVaGetValues(
-                thisJob->_pshell,
-                XmNwidth, &width,
-                XmNheight, &height,
-                NULL);
-#if PRINT_TO_VIDEO
-        printf("PrintShell in PrintOnePageCB: <W %d - H %d>\n", width, height);
-#endif
-
-	if (width < 100 || height < 100)
-	{
-            width = 2550; height=3250;
-            XtVaSetValues(
-                    thisJob->_pshell,
-                    XmNwidth, width,
-                    XmNheight, height,
-                    NULL);
-            width = 0; height=0;
-            XtVaGetValues(
-                    thisJob->_pshell,
-                    XmNwidth, &width,
-                    XmNheight, &height,
-                    NULL);
-
-#if PRINT_TO_VIDEO
-            printf("PrintShell in PrintOnePageCB: <W %d - H %d>\n",
-		   width,height);
-#endif
-        }
-
-	thisJob->createOutputWidgets();
-	if (! thisJob->loadOutputWidgets())
-	{
-	    thisJob->cancel();
-	    return;
-        }
-    }
-
-#ifndef PRINT_TO_VIDEO 
-    if (pscbs->last_page)
-#else
-    if (thisJob->_spool_npages_done == thisJob->_spool_npages_total)
-#endif
-    {
-        int	dest = XPSpool;
-
-        //
-        // This spool job is done.
-        // Try spooling the next one.
-        //
-	if (! thisJob->loadOutputWidgets())
-	{
-            if (thisJob->_print_data->destination != DtPRINT_TO_FILE)
-	      thisJob->cancel();
-	    return;
-        }
-
-        //
-        // Register a work proc to print one page at a time
-        //
-#ifndef PRINT_TO_VIDEO 
-        if (thisJob->_print_data->destination == DtPRINT_TO_FILE)
-          dest = XPGetData;
-
-        XpStartJob(XtDisplay(thisJob->_pshell), dest);
-        XFlush(XtDisplay(thisJob->_pshell));
-
-        if (thisJob->_print_data->destination == DtPRINT_TO_FILE)
-          XmPrintToFile(
-		XtDisplay(thisJob->_pshell),
-		thisJob->_print_data->dest_info,
-		(XPFinishProc) &DmxPrintJob::finishedPrintToFile,
-		(XPointer) thisJob);
-#endif
-
-	return;
-    }
-
-    if (thisJob->_spool_npages_done == 0)
-    {
-        thisJob->_print_output->setTopPosition(0);
-    }
-    else if (! thisJob->_print_output->pageDown())
-    {
-#ifndef PRINT_TO_VIDEO 
-        pscbs->last_page = TRUE;
-#endif
-	return;
-    }
-    else
-    {
-        int top = thisJob->_print_output->getTopPosition();
-        int currmsg_i = thisJob->_spool_nmsgs_done;
-
-        //
-        // Find the index into the ._spool_msg_info array of the
-        // message which will begin the next page.  This message
-        // will be used to set the header and footer strings.
-        //
-        while (top > thisJob->_spool_msg_info[currmsg_i].end_position &&
-	       currmsg_i < thisJob->_spool_nmsgs_total)
-          currmsg_i++;
-
-        assert(top <= thisJob->_spool_msg_info[currmsg_i].end_position);
-        thisJob->_spool_nmsgs_done = currmsg_i;
-    }
-
-    currmsg = thisJob->_spool_msg_info[thisJob->_spool_nmsgs_done].msg;
-    assert(currmsg != (DmxMsg *) NULL);
-    if (currmsg == (DmxMsg *) NULL)
-    {
-#ifndef PRINT_TO_VIDEO 
-        pscbs->last_page = TRUE;
-#endif
-	return;
-    }
-
-    //
-    // Update header and footer strings.
-    //
-    thisJob->_spool_npages_done++;
-    thisJob->updatePageHeaders(
-		currmsg,
-		DmxPrintOptions::getHdrFtrSpec(DTPRINT_OPTION_HEADER_LEFT),
-		DmxPrintOptions::getHdrFtrSpec(DTPRINT_OPTION_HEADER_RIGHT),
-		DmxPrintOptions::getHdrFtrSpec(DTPRINT_OPTION_FOOTER_LEFT),
-		DmxPrintOptions::getHdrFtrSpec(DTPRINT_OPTION_FOOTER_RIGHT)
-		);
-
-#ifndef PRINT_TO_VIDEO 
-    if (thisJob->_spool_npages_done >= thisJob->_spool_npages_total)
-      pscbs->last_page = TRUE;
-#endif
-#endif  /* PRINTING_SUPPORTED */
 }
 
 
@@ -978,53 +654,6 @@ DmxPrintJob::getPageHeaderString(
  * Name: DmxPrintJob::finishedPrintToFile
  * Description:
  */
-#if 0 && defined(PRINTING_SUPPORTED)
-void
-DmxPrintJob::finishedPrintToFile(
-			Display		*display,
-			XPContext,
-                        XPGetDocStatus  status,
-                        XPointer        client_data)
-
-{
-    DmxPrintJob	*thisJob = (DmxPrintJob*) client_data;
-    Widget	w = (Widget) thisJob->_parent->baseWidget();
-    char	*message = NULL;
-
-    if (status != XPGetDocFinished)
-    {
-	DtMailGenDialog *genDialog = new DtMailGenDialog("Dialog", w);
-
-        message = (char *) CATGETS(
-                                DT_catd, 21, 14,
-                                "'Print to File'  was unsuccessful.");
-        genDialog->setToErrorDialog(
-                            CATGETS(DT_catd, 21, 3, "Mailer"),
-                            message);
-        genDialog->post_and_return(
-                            CATGETS(DT_catd, 21, 4, "OK"),
-                            NULL);
-        delete genDialog;
-    }
-    else if (display != theRoamApp.getErrorPrintDisplay())
-    {
-	DtMailGenDialog *genDialog = new DtMailGenDialog("Dialog", w);
-
-        message = (char *) CATGETS(
-                                DT_catd, 21, 15,
-                                "'Print to File' completed successfully");
-
-        genDialog->setToWarningDialog(
-                            CATGETS(DT_catd, 21, 3, "Mailer"),
-                            message);
-        genDialog->post_and_return(
-                            CATGETS(DT_catd, 21, 4, "OK"),
-                            NULL);
-        delete genDialog;
-    }
-    thisJob->cancel();
-}
-#endif /* PRINTING_SUPPORTED */
 
 /*
  * Name: DmxPrintJob::cancelCB
@@ -1070,41 +699,6 @@ DmxPrintJob::pdmNotificationCB(
 			XtPointer client_data,
 			XtPointer call_data)
 {
-#if 0 && defined(PRINTING_SUPPORTED)
-    DmxPrintJob			*thisJob = (DmxPrintJob *) client_data;
-    XmPrintShellCallbackStruct  *pscbs = (XmPrintShellCallbackStruct*)call_data;
-    char			*message = NULL;
-
-    switch (pscbs->reason)
-    {
-    
-        case XmCR_PDM_NONE:
-        case XmCR_PDM_START_ERROR:
-        case XmCR_PDM_START_VXAUTH:
-        case XmCR_PDM_START_PXAUTH:
-	    message = (char *) CATGETS(
-			DT_catd, 21, 24,
-			"Print Dialog Manager error - setup failed.");
-	    break;
-	default:
-	    message = NULL;
-	    break;
-    }
-
-    if (message != NULL)
-    {
-	DtMailGenDialog *genDialog = new DtMailGenDialog(
-						"Dialog",
-						thisJob->_parent->baseWidget());
-        genDialog->setToErrorDialog(
-                            CATGETS(DT_catd, 21, 3, "Mailer"),
-                            message);
-        genDialog->post_and_return(
-                            CATGETS(DT_catd, 21, 25, "Continue"),
-                            NULL);
-        delete genDialog;
-    }
-#endif  /* PRINTING_SUPPORTED */
 }
 
 /*
@@ -1119,26 +713,6 @@ DmxPrintJob::pdmSetupCB(
 		XtPointer client_data,
 		XtPointer call_data)
 {
-#if 0 && defined(PRINTING_SUPPORTED)
-    DmxPrintJob *thisJob = (DmxPrintJob *) client_data;
-    DtPrintSetupCallbackStruct *pbs = (DtPrintSetupCallbackStruct *) call_data;
-
-    DtPrintCopySetupData(thisJob->_print_data, pbs->print_data);
-    thisJob->createPrintShell();
-
-    if (thisJob->_pshell)
-    {
-	Widget	shell = print_setup;
-
-	while (! (shell == NULL || XtIsShell(shell)) )
-	  shell = XtParent(shell);
-
-	if (shell)
-          XmPrintPopupPDM(thisJob->_pshell, shell);
-	else
-	  fprintf(stderr, "Internal Error:  Missing XmPrintShell\n");
-    }
-#endif  /* PRINTING_SUPPORTED */
 }
 
 /*

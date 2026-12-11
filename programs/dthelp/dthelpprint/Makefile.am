@@ -16,9 +16,5 @@ dthelpprint_CPPFLAGS = $(CDE_CPPFLAGS) $(FORTIFY_SOURCE_1) -I$(srcdir)/.. -I$(sr
 
 dthelpprint_LDADD = $(LIBHELP) $(LIBSVC) $(X11LIB)
 
-if SOLARIS
-dthelpprint_LDADD += -lw -lgen
-endif
-
 dthelpprint_SOURCES = Main.c Initialize.c PrintUtil.c PrintTopics.c \
 		      PrintManStrFile.c

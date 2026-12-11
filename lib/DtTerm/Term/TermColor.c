@@ -31,95 +31,466 @@
  */
 
 #include "TermHeader.h"
+#include <strings.h>
 #include <X11/X.h>
+#include <Xm/XmIm.h>
 #include "TermP.h"
+#include "TermBuffer.h"
 #include "TermColor.h"
 #include "TermPrimDebug.h"
-
-#ifndef	BBA
-#define InitColor(p, r, g, b)   (p)->red = r ? 0xffff : 0; \
-				(p)->green = g ? 0xffff : 0; \
-				(p)->blue = b ? 0xffff : 0
-#else	/* BBA */
-static void
-InitColor
-(
-    XColor	 *p,
-    int		  r,
-    int		  g,
-    int		  b
-)
-{
-    p->red = r ? 0xffff : 0;
-    p->green = g ? 0xffff : 0;
-    p->blue = b ? 0xffff : 0;
-}
-
-#endif	/* BBA */
+#include "TermPrimScroll.h"
 
 static Boolean debugColors = False;
 static int debugColorsAvailable = 0;
 
-#define	DebugIsColorAvailable()	(!debugColors || (debugColors && (debugColorsAvailable > 0)))
+static const struct {
+    const char *name;
+    unsigned int fg, bg;
+    unsigned int ansi[TERM_ANSI_COLORS];
+} themes[] = {
+    { "default", 0, 0,
+      /* Legacy dtterm 0–7; bright entries from xterm charproc.c/main.h.
+       * See lib/DtTerm/COPYING.xterm. */
+      { 0x000000, 0xff0000, 0x00ff00, 0xffff00,
+        0x0000ff, 0xff00ff, 0x00ffff, 0xffffff,
+        0x7f7f7f, 0xff0000, 0x00ff00, 0xffff00,
+        0x5c5cff, 0xff00ff, 0x00ffff, 0xffffff } },
+    { "dark", 0xdedede, 0x1e1e1e,
+      { 0x242424, 0xe06c75, 0x98c379, 0xe5c07b,
+        0x61afef, 0xc678dd, 0x56b6c2, 0xdcdfe4,
+        0x7f848e, 0xff8e96, 0xb1db94, 0xffd68a,
+        0x84c5ff, 0xe49aff, 0x7cd5df, 0xffffff } },
+    { "light", 0x202020, 0xfafafa,
+      { 0x252525, 0xa4262c, 0x38641d, 0x80560b,
+        0x1f5298, 0x843d8f, 0x1a646e, 0xd0d0d0,
+        0x686868, 0xc2393f, 0x4e7a2b, 0x956a14,
+        0x336db3, 0xa149a8, 0x227d87, 0xffffff } }
+};
+
+static unsigned int
+ThemeIndex(const char *name)
+{
+    unsigned int i;
+
+    if (name) {
+        for (i = 0; i < XtNumber(themes); i++) {
+            if (!strcasecmp(name, themes[i].name))
+                return i;
+        }
+    }
+    return 0;
+}
+
+static void
+SetRgb(XColor *color, unsigned int rgb)
+{
+    color->red = ((rgb >> 16) & 255) * 257;
+    color->green = ((rgb >> 8) & 255) * 257;
+    color->blue = (rgb & 255) * 257;
+    color->flags = DoRed | DoGreen | DoBlue;
+}
+
+static Boolean
+AllocColor(Widget w, XColor *color)
+{
+    Boolean allocated;
+
+    _DtTermProcessLock();
+    allocated = (!debugColors || debugColorsAvailable > 0) &&
+            XAllocColor(XtDisplay(w), w->core.colormap, color);
+    if (allocated && debugColors)
+        debugColorsAvailable--;
+    _DtTermProcessUnlock();
+    return allocated;
+}
+
+static void
+FreeColor(Widget w, Colormap colormap, Pixel pixel)
+{
+    XFreeColors(XtDisplay(w), colormap, &pixel, 1, 0);
+    _DtTermProcessLock();
+    if (debugColors)
+        debugColorsAvailable++;
+    _DtTermProcessUnlock();
+}
+
+static void
+ReleasePairs(Widget w, Colormap colormap, VtColorPair pairs, Cardinal n)
+{
+    Cardinal i;
+
+    for (i = 0; i < n; i++) {
+        if (pairs[i].allocated)
+            FreeColor(w, colormap, pairs[i].fg.pixel);
+        if (pairs[i].hbValid)
+            FreeColor(w, colormap, pairs[i].hb.pixel);
+    }
+    memset(pairs, 0, n * sizeof(*pairs));
+}
+
+static void
+InitBasePair(Widget w, VtColorPair pair, Pixel fg, Pixel bg)
+{
+    XColor colors[2] = { { 0 }, { 0 } };
+
+    /* The base pair borrows pixels owned by Xt or ConfigurePalette. */
+    colors[0].pixel = fg;
+    colors[1].pixel = bg;
+    XQueryColors(XtDisplay(w), w->core.colormap, colors, XtNumber(colors));
+    pair->fg = colors[0];
+    pair->bg = colors[1];
+    pair->initialized = True;
+}
+
+static void
+InitAnsiPair(Widget w, VtColorPair pair, const VtColorPairRec *base)
+{
+    /* One colormap reference suffices for both uses of an ANSI entry. */
+    pair->allocated = AllocColor(w, &pair->fg);
+    if (pair->allocated) {
+        pair->bg = pair->fg;
+    } else {
+        pair->fg = base->fg;
+        pair->bg = base->bg;
+    }
+    pair->initialized = True;
+}
+
+static void
+InitHalfBright(Widget w, VtColorPair pair)
+{
+    pair->hb.red = pair->fg.red * 3 / 4;
+    pair->hb.green = pair->fg.green * 3 / 4;
+    pair->hb.blue = pair->fg.blue * 3 / 4;
+    if (!pair->hb.red && !pair->hb.green && !pair->hb.blue)
+        pair->hb.red = pair->hb.green = pair->hb.blue = 0xffff / 4;
+    pair->hb.flags = DoRed | DoGreen | DoBlue;
+    pair->hbValid = AllocColor(w, &pair->hb);
+}
+
+/* Keep 0–15 as references, including both forms of bright ANSI SGR. The
+ * cube and grays from xterm 256colres.pl remain literal RGB values. */
+enhValue
+_DtTermColorFromIndex(unsigned int index)
+{
+    static const unsigned int levels[] = { 0, 95, 135, 175, 215, 255 };
+    unsigned int gray;
+
+    if (index < TERM_ANSI_COLORS)
+        return index + 1;
+    if (index < 232) {
+        index -= 16;
+        return TERM_PACK_RGB(levels[index / 36], levels[index / 6 % 6],
+                levels[index % 6]);
+    }
+    gray = (index - 232) * 10 + 8;
+    return TERM_PACK_RGB(gray, gray, gray);
+}
+
+/* Deriving channels from the visual masks follows xterm misc.c;
+ * see lib/DtTerm/COPYING.xterm. Use the actual widget visual, not the
+ * screen default, and only bypass the colormap on TrueColor. */
+static void
+InitRgbVisual(Widget w, DtTermData td)
+{
+    XWindowAttributes attrs;
+    unsigned long masks[3];
+    unsigned int i;
+
+    if (!XtIsRealized(w))
+        return;
+    td->rgbVisualKnown = True;
+    if (!XGetWindowAttributes(XtDisplay(w), XtWindow(w), &attrs) ||
+            attrs.visual->class != TrueColor)
+        return;
+
+    masks[0] = attrs.visual->red_mask;
+    masks[1] = attrs.visual->green_mask;
+    masks[2] = attrs.visual->blue_mask;
+    if ((masks[0] & masks[1]) || (masks[0] & masks[2]) ||
+            (masks[1] & masks[2]))
+        return;
+    for (i = 0; i < XtNumber(masks); ++i) {
+        unsigned long mask = masks[i];
+        unsigned int shift = 0;
+        if (!mask)
+            return;
+        while (!(mask & 1UL)) {
+            ++shift;
+            mask >>= 1;
+        }
+        /* Only contiguous masks, with at most X11's 16 bits per channel. */
+        if (mask > 0xffffUL || (mask & (mask + 1UL)))
+            return;
+        td->rgbChannels[i].max = mask;
+        td->rgbChannels[i].shift = shift;
+    }
+    td->rgbTrueColor = True;
+}
+
+static void
+InitRgbFallback(Widget w, DtTermData td)
+{
+    unsigned int i;
+
+    InitBasePair(w, &td->rgbFallbackPairs[0], td->defaultForeground,
+            td->defaultBackground);
+    for (i = 1; i < XtNumber(td->rgbFallbackPairs); i++) {
+        VtColorPair pair = &td->rgbFallbackPairs[i];
+        SetRgb(&pair->fg, themes[0].ansi[i - 1]);
+        InitAnsiPair(w, pair, &td->rgbFallbackPairs[0]);
+    }
+}
+
+Pixel
+_DtTermColorPixel(Widget w, enhValue color, Boolean background, Boolean dim)
+{
+    DtTermData td = ((DtTermWidget) w)->vt.td;
+    VtColorPair pair;
+    int rgb[3];
+    unsigned int i;
+    Pixel pixel = 0;
+    int best = 3 * 255 * 255 + 1;
+
+    if (!(color & TERM_COLOR_RGB)) {
+        if (color >= XtNumber(td->colorPairs))
+            color = 0;
+        pair = &td->colorPairs[color];
+        if (!pair->initialized) {
+            InitAnsiPair(w, pair, &td->colorPairs[0]);
+            InitHalfBright(w, pair);
+        }
+        if (background)
+            return pair->bg.pixel;
+        return dim && pair->hbValid ? pair->hb.pixel : pair->fg.pixel;
+    }
+
+    rgb[0] = (color >> 16) & 255;
+    rgb[1] = (color >> 8) & 255;
+    rgb[2] = color & 255;
+    if (dim) {
+        if (rgb[0] || rgb[1] || rgb[2]) {
+            for (i = 0; i < XtNumber(rgb); ++i)
+                rgb[i] = rgb[i] * 3 / 4;
+        } else {
+            rgb[0] = rgb[1] = rgb[2] = 63;
+        }
+    }
+
+    if (!td->rgbVisualKnown)
+        InitRgbVisual(w, td);
+    if (td->rgbTrueColor) {
+        for (i = 0; i < XtNumber(rgb); ++i) {
+            unsigned long max = td->rgbChannels[i].max;
+            unsigned long value = max == 255 ? (unsigned long) rgb[i] :
+                    (rgb[i] * max + 127) / 255;
+            pixel |= value << td->rgbChannels[i].shift;
+        }
+        return pixel;
+    }
+
+    /* Use the original fixed fallback on other visuals; in particular,
+     * changing the theme or an ANSI override must not recolor RGB text. */
+    if (!td->rgbFallbackPairs[0].initialized)
+        InitRgbFallback(w, td);
+    for (i = 0; i < XtNumber(td->rgbFallbackPairs); ++i) {
+        const XColor *candidate;
+        int dr, dg, db, distance;
+        pair = &td->rgbFallbackPairs[i];
+        candidate = background ? &pair->bg : &pair->fg;
+        dr = rgb[0] - (candidate->red >> 8);
+        dg = rgb[1] - (candidate->green >> 8);
+        db = rgb[2] - (candidate->blue >> 8);
+        distance = dr * dr + dg * dg + db * db;
+        if (distance < best) {
+            best = distance;
+            pixel = candidate->pixel;
+            if (distance == 0)
+                break;
+        }
+    }
+    return pixel;
+}
+
+static void
+ReleasePalette(Widget w)
+{
+    DtTermData td = ((DtTermWidget) w)->vt.td;
+
+    if (td->themePixelsAllocated) {
+        FreeColor(w, td->colorMap, td->colorPairs[0].fg.pixel);
+        FreeColor(w, td->colorMap, td->colorPairs[0].bg.pixel);
+        td->themePixelsAllocated = False;
+    }
+    ReleasePairs(w, td->colorMap, td->colorPairs, XtNumber(td->colorPairs));
+}
+
+static void
+ConfigurePalette(Widget w, unsigned int theme)
+{
+    DtTermWidget tw = (DtTermWidget) w;
+    DtTermData td = tw->vt.td;
+    unsigned int i;
+    XColor fg = { 0 }, bg = { 0 };
+
+    /* Keep the effective pair in the widget fields too: blank cells,
+     * Motif preedit, and an unoccupied cursor cell use these directly. */
+    tw->primitive.foreground = td->defaultForeground;
+    tw->core.background_pixel = td->defaultBackground;
+    tw->core.background_pixmap = td->defaultBackgroundPixmap;
+    if (theme != 0) {
+        SetRgb(&fg, themes[theme].fg);
+        SetRgb(&bg, themes[theme].bg);
+        if (AllocColor(w, &fg)) {
+            if (AllocColor(w, &bg)) {
+                td->themePixelsAllocated = True;
+                tw->primitive.foreground = fg.pixel;
+                tw->core.background_pixel = bg.pixel;
+                tw->core.background_pixmap = XtUnspecifiedPixmap;
+            } else {
+                FreeColor(w, td->colorMap, fg.pixel);
+            }
+        }
+    }
+    InitBasePair(w, &td->colorPairs[0], tw->primitive.foreground,
+            tw->core.background_pixel);
+    InitHalfBright(w, &td->colorPairs[0]);
+
+    for (i = 0; i < TERM_ANSI_COLORS; i++) {
+        VtColorPair pair = &td->colorPairs[i + 1];
+        String spec = tw->vt.colorOverrides[i];
+
+        SetRgb(&pair->fg, themes[theme].ansi[i]);
+        if (theme == 0 && spec && *spec) {
+            XColor color = { 0 };
+
+            if (XParseColor(XtDisplay(w), td->colorMap, spec, &color))
+                pair->fg = color;
+        }
+    }
+}
 
 void
 _DtTermColorInit(Widget w)
 {
     DtTermWidget tw = (DtTermWidget) w;
     DtTermData td = tw->vt.td;
+    unsigned int theme = ThemeIndex(tw->vt.colorTheme);
+    unsigned int i;
 
     if (isDebugFSet('C', 0)) {
-#ifdef	BBA
-#pragma	BBA_IGNORE
-#endif	/*BBA*/
+#ifdef BBA
+#pragma BBA_IGNORE
+#endif /* BBA */
         _DtTermProcessLock();
-	debugColors = True;
-	if (isDebugFSet('C', 1)) {
-	    debugColorsAvailable = 5;
-	} else if (isDebugFSet('C', 2)) {
-	    debugColorsAvailable = 6;
-	} else if (isDebugFSet('C', 3)) {
-	    debugColorsAvailable = 7;
-	} else if (isDebugFSet('C', 4)) {
-	    debugColorsAvailable = 8;
-	}
+        debugColors = True;
+        if (isDebugFSet('C', 1))
+            debugColorsAvailable = 5;
+        else if (isDebugFSet('C', 2))
+            debugColorsAvailable = 6;
+        else if (isDebugFSet('C', 3))
+            debugColorsAvailable = 7;
+        else if (isDebugFSet('C', 4))
+            debugColorsAvailable = 8;
         _DtTermProcessUnlock();
     }
 
-    /* set up color pairs... */
-    td->colorPairs[0].fg.pixel = tw->primitive.foreground;
-    td->colorPairs[0].bg.pixel = tw->core.background_pixel;
+    tw->vt.colorTheme = (String) themes[theme].name;
+    for (i = 0; i < TERM_ANSI_COLORS; i++)
+        tw->vt.colorOverrides[i] = XtNewString(tw->vt.colorOverrides[i]);
+    td->colorMap = tw->core.colormap;
+    td->defaultForeground = tw->primitive.foreground;
+    td->defaultBackground = tw->core.background_pixel;
+    td->defaultBackgroundPixmap = tw->core.background_pixmap;
+    ConfigurePalette(w, theme);
+}
 
-    /* Assume that we can't free the foreground and background colors.
-     * this will keep us from messing up any hidden widget stuff that
-     * either depends on them (since the toolkit allocated them for us
-     * to begin with), or mucks with and/or owns them (like the VUE
-     * color object)...
-     */
-    td->colorPairs[0].fgCommon = True;
-    td->colorPairs[0].bgCommon = True;
-    /* initialize the color... */
-    (void) _DtTermColorInitializeColorPair(w, &td->colorPairs[0]);
+Boolean
+_DtTermColorSetValues(Widget old, Widget w, ArgList args, Cardinal numArgs)
+{
+    DtTermWidget oldTw = (DtTermWidget) old;
+    DtTermWidget tw = (DtTermWidget) w;
+    DtTermData td = tw->vt.td;
+    unsigned int theme = ThemeIndex(tw->vt.colorTheme);
+    Boolean fgSet = (tw->primitive.foreground != oldTw->primitive.foreground);
+    Boolean bgSet = (tw->core.background_pixel != oldTw->core.background_pixel);
+    Boolean bgPixmapSet = (tw->core.background_pixmap != oldTw->core.background_pixmap);
+    Boolean overridesChanged = False;
+    Boolean resetFallback, update;
+    Cardinal i;
 
-    /* set the default colors for colorpairs 1-7...
-     */
-    InitColor(&td->colorPairs[1].fg, 0, 0, 0);	/* 1: fg=black*/
-    InitColor(&td->colorPairs[2].fg, 1, 0, 0);	/* 2: fg=red		*/
-    InitColor(&td->colorPairs[3].fg, 0, 1, 0);	/* 2: fg=green		*/
-    InitColor(&td->colorPairs[4].fg, 1, 1, 0);	/* 3: fg=yellow		*/
-    InitColor(&td->colorPairs[5].fg, 0, 0, 1);	/* 4: fg=blue		*/
-    InitColor(&td->colorPairs[6].fg, 1, 0, 1);	/* 5: fg=magenta	*/
-    InitColor(&td->colorPairs[7].fg, 0, 1, 1);	/* 6: fg=cyan		*/
-    InitColor(&td->colorPairs[8].fg, 1, 1, 1);	/* 7: fg=white		*/
-    InitColor(&td->colorPairs[1].bg, 0, 0, 0);	/* 1: bg=black          */
-    InitColor(&td->colorPairs[2].bg, 1, 0, 0);	/* 2: bg=red		*/
-    InitColor(&td->colorPairs[3].bg, 0, 1, 0);	/* 3: bg=green		*/
-    InitColor(&td->colorPairs[4].bg, 1, 1, 0);	/* 4: bg=yellow		*/
-    InitColor(&td->colorPairs[5].bg, 0, 0, 1);	/* 5: bg=blue		*/
-    InitColor(&td->colorPairs[6].bg, 1, 0, 1);	/* 6: bg=magenta	*/
-    InitColor(&td->colorPairs[7].bg, 0, 1, 1);	/* 7: bg=cyan		*/
-    InitColor(&td->colorPairs[8].bg, 1, 1, 1);	/* 8: bg=white		*/
-    return;
+    tw->vt.colorTheme = (String) themes[theme].name;
+    for (i = 0; i < TERM_ANSI_COLORS; i++) {
+        String spec = tw->vt.colorOverrides[i];
+        String previous = oldTw->vt.colorOverrides[i];
+
+        if (spec == previous)
+            continue;
+        if (spec && previous && !strcmp(spec, previous)) {
+            tw->vt.colorOverrides[i] = previous;
+            continue;
+        }
+        tw->vt.colorOverrides[i] = XtNewString(spec);
+        XtFree(previous);
+        overridesChanged = True;
+    }
+
+    /* Also catch explicitly setting a resource to its effective themed
+     * value. That still changes what Default should restore. */
+    for (i = 0; i < numArgs; i++) {
+        if (!strcmp(args[i].name, XmNforeground))
+            fgSet = True;
+        else if (!strcmp(args[i].name, XmNbackground))
+            bgSet = True;
+        else if (!strcmp(args[i].name, XmNbackgroundPixmap))
+            bgPixmapSet = True;
+    }
+    resetFallback = (td->colorMap != tw->core.colormap ||
+            (fgSet && td->defaultForeground != tw->primitive.foreground) ||
+            (bgSet && td->defaultBackground != tw->core.background_pixel));
+    update = (tw->vt.colorTheme != oldTw->vt.colorTheme ||
+            (theme == 0 && overridesChanged) || resetFallback || bgPixmapSet);
+    if (!update)
+        return False;
+
+    if (XtIsRealized(w)) {
+        _DtTermPrimCursorOff(w);
+        _DtTermPrimScrollWait(w);
+    }
+    if (fgSet)
+        td->defaultForeground = tw->primitive.foreground;
+    if (bgSet)
+        td->defaultBackground = tw->core.background_pixel;
+    if (bgPixmapSet)
+        td->defaultBackgroundPixmap = tw->core.background_pixmap;
+    ReleasePalette(w);
+    if (resetFallback)
+        ReleasePairs(w, td->colorMap, td->rgbFallbackPairs,
+                XtNumber(td->rgbFallbackPairs));
+    td->colorMap = tw->core.colormap;
+    ConfigurePalette(w, theme);
+
+    if (XtIsRealized(w)) {
+        TermGC *clear = &tw->term.tpd->clearGC;
+
+        /* Rows that have no cells yet are drawn with this cached GC. */
+        if (clear->gc && clear->foreground != tw->core.background_pixel) {
+            clear->foreground = tw->core.background_pixel;
+            XSetForeground(XtDisplay(w), clear->gc, clear->foreground);
+        }
+        if (tw->core.background_pixmap == XtUnspecifiedPixmap)
+            XSetWindowBackground(XtDisplay(w), XtWindow(w),
+                    tw->core.background_pixel);
+        else
+            XSetWindowBackgroundPixmap(XtDisplay(w), XtWindow(w),
+                    tw->core.background_pixmap);
+        XmImVaSetValues(w, XmNforeground, tw->primitive.foreground,
+                XmNbackground, tw->core.background_pixel,
+                XmNbackgroundPixmap, tw->core.background_pixmap, NULL);
+    }
+    /* Xt requests one expose; the existing renderer recolors the viewport
+     * (including selection and cursor), without touching either buffer. */
+    return True;
 }
 
 void
@@ -127,143 +498,13 @@ _DtTermColorDestroy(Widget w)
 {
     DtTermWidget tw = (DtTermWidget) w;
     DtTermData td = tw->vt.td;
-    int i;
-    int j;
-    Pixel pixels[3];
+    unsigned int i;
 
-    /* run through the color pairs and free up all the pixels that
-     * we allocated.  This function will mark things as invalid/
-     * uninitialized so that it will not kill things if it is
-     * called more than once on destroy...
-     */
-    for (i = 0; i < 8; i++) {
-	if (td->colorPairs[i].initialized) {
-	    j = 0;
-	    if (!td->colorPairs[i].fgCommon) {
-		pixels[j++] = td->colorPairs[i].fg.pixel;
-	    }
-	    if (!td->colorPairs[i].bgCommon) {
-		pixels[j++] = td->colorPairs[i].bg.pixel;
-	    }
-	    if (td->colorPairs[i].hbValid) {
-		pixels[j++] = td->colorPairs[i].hb.pixel;
-		td->colorPairs[i].hbValid = False;
-	    }
-	    if (j > 0) {
-		(void) XFreeColors(XtDisplay(w), w->core.colormap, pixels, j,
-			0);
-		_DtTermProcessLock();
-		debugColorsAvailable += j;
-		_DtTermProcessUnlock();
-	    }
-	    td->colorPairs[i].initialized = False;
-	}
+    ReleasePalette(w);
+    ReleasePairs(w, td->colorMap, td->rgbFallbackPairs,
+            XtNumber(td->rgbFallbackPairs));
+    for (i = 0; i < TERM_ANSI_COLORS; i++) {
+        XtFree(tw->vt.colorOverrides[i]);
+        tw->vt.colorOverrides[i] = NULL;
     }
-    return;
-}
-
-void
-_DtTermColorInitializeColorPair(Widget w, VtColorPair colorPair)
-{
-    DtTermWidget tw = (DtTermWidget) w;
-    DtTermData td = tw->vt.td;
-    Boolean fgValid = colorPair->fgCommon;
-    Boolean bgValid = colorPair->bgCommon;
-    Pixel pixels[2];
-    int i;
-
-    if (colorPair->initialized) {
-	/* already initialized... */
-	return;
-    }
-
-    _DtTermProcessLock();
-    /* initialize foreground... */
-    if (!colorPair->fgCommon) {
-	if (DebugIsColorAvailable() &&
-		XAllocColor(XtDisplay(w), w->core.colormap, &colorPair->fg)) {
-	    fgValid = True;
-	    (void) debugColorsAvailable--;
-	}
-    }
-    /* initialize background... */
-    if (!colorPair->bgCommon) {
-	if (DebugIsColorAvailable() &&
-		XAllocColor(XtDisplay(w), w->core.colormap, &colorPair->bg)) {
-	    bgValid = True;
-	    (void) debugColorsAvailable--;
-	}
-    }
-
-    /* did we have a failure?... */
-    if (!fgValid || !bgValid) {
-	/* we were unable to allocate a foreground/background pair.  Let's
-	 * use the base colorpair pair[0]...
-	 */
-	i = 0;
-
-	/* free up any allocated color cells... */
-	if (fgValid && !colorPair->fgCommon) {
-	    pixels[i++] = colorPair->fg.pixel;
-	}
-	if (bgValid && !colorPair->bgCommon) {
-	    pixels[i++] = colorPair->bg.pixel;
-	}
-	if (i > 0) {
-	    (void) XFreeColors(XtDisplay(w), w->core.colormap, pixels, i, 0);
-	    debugColorsAvailable += i;
-	}
-
-	/* use the base color (colorPair 0)... */
-	(void) memcpy(&colorPair->fg, &td->colorPairs[0].fg,
-		sizeof(td->colorPairs[0].fg));
-	colorPair->fgCommon = td->colorPairs[0].fgCommon;
-
-	(void) memcpy(&colorPair->bg, &td->colorPairs[0].bg,
-		sizeof(td->colorPairs[0].bg));
-	colorPair->bgCommon = td->colorPairs[0].bgCommon;
-
-	/* since this is the base pair which is always common (since it is
-	 * owned either by Motif or CDE), we don't need to re-alloc the pixels
-	 * to maintain the correct usage count...
-	 */
-    }
-
-    /* for common colors, query the server to get the current values before
-     * we generate the half bright...
-     */
-    if (colorPair->fgCommon) {
-	(void) XQueryColor(XtDisplay(w), w->core.colormap, &colorPair->fg);
-    }
-    if (colorPair->bgCommon) {
-	(void) XQueryColor(XtDisplay(w), w->core.colormap, &colorPair->bg);
-    }
-    /* make the "half bright" 3/4 the intensity of the foreground color... */
-    colorPair->hb.red = ((int) colorPair->fg.red) * 3 / 4;
-    colorPair->hb.green = ((int) colorPair->fg.green) * 3 / 4;
-    colorPair->hb.blue = ((int) colorPair->fg.blue) * 3 / 4;
-
-    /* special case out black -- make it 1/4 brighter...
-     */
-    if ((0 == colorPair->hb.red) &&
-	    (0 == colorPair->hb.green) &&
-	    (0 == colorPair->hb.blue)) {
-	colorPair->hb.red = 0xffff / 4;
-	colorPair->hb.green = 0xffff / 4;
-	colorPair->hb.blue = 0xffff / 4;
-    }
-    colorPair->hb.flags = colorPair->fg.flags;
-
-    /* allocate the halfbright color... */
-    if (DebugIsColorAvailable() &&
-	    XAllocColor(XtDisplay(w), w->core.colormap, &colorPair->hb)) {
-	/* success... */
-	colorPair->hbValid = True;
-	(void) debugColorsAvailable--;
-    } else {
-	colorPair->hbValid = False;
-    }
-    _DtTermProcessUnlock();
-
-    colorPair->initialized = True;
 }

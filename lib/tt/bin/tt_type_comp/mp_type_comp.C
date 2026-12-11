@@ -42,7 +42,7 @@
 #if defined(__linux__)
 #include <unistd.h>
 #endif
-#if defined(sgi) || defined(CSRG_BASED)
+#if defined(CSRG_BASED)
 #include <getopt.h>
 #endif
 #include "mp/mp_global.h"

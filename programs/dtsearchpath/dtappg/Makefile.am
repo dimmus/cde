@@ -12,10 +12,6 @@ dtappgather_CXXFLAGS = $(CDE_CXXFLAGS) -I$(srcdir)/../libCliSrv $(DT_INCDIR) \
 # the fewer libraries it loads the better).
 dtappgather_LDADD = ../libCliSrv/libCliSrv.a
 
-if SOLARIS
-dtappgather_LDADD += -lintl
-endif
-
 dtappgather_SOURCES = Options.C dtappgather.C dtappgather.h Options.h
 
 # can't use INSTALL here as the program is already installed

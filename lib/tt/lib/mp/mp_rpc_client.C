@@ -63,11 +63,6 @@ extern "C" in_addr_t inet_addr(const char *);
 #include <arpa/inet.h>
 #include <memory.h>
 
-#if defined(sgi)
-/* SGI's FD_ZERO macro uses bzero() without declaring it. */
-#include <CC/libc.h>
-#endif	
-
 #include <sys/resource.h>
 #include <util/tt_global_env.h>
 #include <mp/mp_rpc_fns.h>

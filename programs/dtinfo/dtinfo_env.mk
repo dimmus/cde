@@ -18,10 +18,6 @@ if BSD
 DTINFO_DEFINES += -DNATIVE_EXCEPTIONS
 endif
 
-if SOLARIS
-DTINFO_DEFINES += -DHAS_TERMINATE -DNATIVE_EXCEPTIONS
-endif
-
 # where stuff is... This may need to be fixed further if we want to be
 # able to support shadow builds someday
 OLIAS = $(top_builddir)/programs/dtinfo

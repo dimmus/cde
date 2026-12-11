@@ -113,8 +113,6 @@ bsd=no
 build_freebsd=no
 build_openbsd=no
 build_netbsd=no
-build_solaris=no
-build_aix=no
 
 dnl locations of libs/includes if not in 'standard' places like on
 dnl linux (/usr/...).  We build these up based on where X11 is, and
@@ -141,6 +139,20 @@ if test "x$have_xft" = xyes; then
 else
    AC_MSG_NOTICE([Style Manager scalable (Xft) font support: no (xft and fontconfig not found)])
 fi
+
+dnl dtterm keeps its bitmap renderer even when the optional Xft backend is built.
+AC_ARG_ENABLE([dtterm-xft],
+   [AS_HELP_STRING([--disable-dtterm-xft], [build dtterm without Xft support])],
+   [], [enable_dtterm_xft=auto])
+have_dtterm_xft=no
+if test "x$enable_dtterm_xft" != xno; then
+   PKG_CHECK_MODULES([DTTERM_XFT], [xft fontconfig xrender],
+      [have_dtterm_xft=yes],
+      [AS_IF([test "x$enable_dtterm_xft" = xyes],
+         [AC_MSG_ERROR([--enable-dtterm-xft requires xft, fontconfig and xrender])])])
+fi
+AM_CONDITIONAL([DTTERM_XFT], [test "x$have_dtterm_xft" = xyes])
+AC_MSG_NOTICE([DtTerm scalable (Xft) font support: $have_dtterm_xft])
 
 # pam currently only works on netbsd (9.2 tested) and linux
 supports_pam=no
@@ -170,13 +182,7 @@ case "${build_os}" in
 		build_netbsd=yes
 		bsd=yes
                 supports_pam=yes
-		;;
-	solaris*|sun*)
-		build_solaris=yes
-		;;
-	aix*)
-		build_aix=yes
-		;;
+			;;
 esac
 
 AM_CONDITIONAL([LINUX], [test "$build_linux" = "yes"])
@@ -184,59 +190,12 @@ AM_CONDITIONAL([BSD], [test "$bsd" = "yes"])
 AM_CONDITIONAL([FREEBSD], [test "$build_freebsd" = "yes"])
 AM_CONDITIONAL([OPENBSD], [test "$build_openbsd" = "yes"])
 AM_CONDITIONAL([NETBSD], [test "$build_netbsd" = "yes"])
-AM_CONDITIONAL([SOLARIS], [test "$build_solaris" = "yes"])
-AM_CONDITIONAL([AIX], [test "$build_aix" = "yes"])
 
 dnl set CSRG_BASED define for the BSD's.
 if test "$bsd" = "yes"
 then
         SOURCE_CPP_DEFINES="${SOURCE_CPP_DEFINES} -DCSRG_BASED"
 fi
-
-is_x86_64=no
-is_i386=no
-is_sparc=no
-is_mips=no
-is_arm=no
-is_ppc=no
-is_riscv=no
-is_aarch64=no
-
-case "${host_cpu}" in
-	i[3456]86*)
-		is_i386=yes
-		;;
-	x86_64* | amd64*)
-		is_x86_64=yes
-		;;
-	arm*)
-		is_arm=yes
-		;;
-	mips*)
-		is_mips=yes
-		;;
-	sparc*)
-		is_sparc=yes
-		;;
-	ppc* | powerpc*)
-		is_ppc=yes
-		;;
-	riscv*)
-		is_riscv=yes
-		;;
-	aarch64*)
-		is_aarch64=yes
-		;;
-esac
-
-AM_CONDITIONAL([I386], [test "$is_i386" = yes])
-AM_CONDITIONAL([X86_64], [test "$is_x86_64" = yes])
-AM_CONDITIONAL([ARM], [test "$is_arm" = yes])
-AM_CONDITIONAL([SPARC], [test "$is_sparc" = yes])
-AM_CONDITIONAL([MIPS], [test "$is_mips" = yes])
-AM_CONDITIONAL([PPC], [test "$is_ppc" = yes])
-AM_CONDITIONAL([RISCV], [test "$is_riscv" = yes])
-AM_CONDITIONAL([AARCH64], [test "$is_aarch64" = yes])
 
 dnl The in-tree libraries ($(LIBSVC), $(LIBTT), ...) are defined in
 dnl build-aux/cde-libs.am, which the Makefile.am files that link them
@@ -1127,10 +1086,8 @@ AC_SUBST(PAM_CONFDIR)
 if test "$supports_pam" = "yes"
 then
         AC_CHECK_LIB(pam, pam_start,
-             [SOURCE_CPP_DEFINES="${SOURCE_CPP_DEFINES} -DHAS_PAM_LIBRARY";
-	      PAMLIB="-lpam";
-              AC_MSG_NOTICE([PAM configuration directory: $PAM_CONFDIR])])
-        AC_SUBST(PAMLIB)
+             [SOURCE_CPP_DEFINES="${SOURCE_CPP_DEFINES} -DHAS_PAM_LIBRARY"
+	              AC_MSG_NOTICE([PAM configuration directory: $PAM_CONFDIR])])
 else
         AC_CHECK_LIB(pam, NOTSUPPORTED)
 fi
@@ -1364,7 +1321,6 @@ programs/dtappintegrate/Makefile
 programs/dtprintegrate/Makefile
 
 programs/dtconfig/Makefile
-programs/dtconfig/sun/Makefile
 
 programs/dtcreate/Makefile
 

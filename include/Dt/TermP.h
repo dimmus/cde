@@ -39,6 +39,9 @@
 #include "TermData.h"
 #include "TermFunctionKey.h"
 
+#define DtNcolorTheme "colorTheme"
+#define DtCColorTheme "ColorTheme"
+
 #ifdef	__cplusplus
 extern "C" {
 #endif	/* __cplusplus */
@@ -70,6 +73,8 @@ typedef struct _DtTermPart
     Boolean                     c132;
     Boolean			appKeypadMode;
     Boolean			appCursorMode;
+    String                      colorTheme;
+    String                      colorOverrides[TERM_ANSI_COLORS];
 } DtTermPart;
 
 /* full instance record declaration... */

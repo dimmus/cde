@@ -8,10 +8,6 @@ rpc_cmsd_CFLAGS = $(CDE_CFLAGS) -I$(top_builddir)/lib/csa -I$(top_srcdir)/lib/cs
 
 rpc_cmsd_LDADD = $(LIBCSA) $(TIRPCLIB)
 
-if SOLARIS
-rpc_cmsd_LDADD += -lsocket -lnsl -lintl
-endif
-
 rpc_cmsd_SOURCES = parser.c access.c callback.c cmscalendar.c		\
 		   cmsconvert.c cmsentry.c cmsmatch.c delete.c		\
 		   garbage.c insert.c lexit.c list.c log.c lookup.c	\

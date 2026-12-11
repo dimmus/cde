@@ -87,10 +87,6 @@
 # include "sysauth.h"
 
 
-#ifdef sun
-# include "solaris.h"
-#endif
-
 #ifdef __KERBEROS
 # include <krb.h>
 #endif /*  __KERBEROS  */
@@ -277,43 +273,9 @@ SessionPingFailed( struct display *d )
     	AbortClient (clientPid);
     	source (&verify, d->reset);
 
-        char* user = getEnv (verify.userEnviron, "USER");
-
-#if defined (PAM) || defined(SUNAUTH) 
-	{
-	    char* ttyLine = d->gettyLine;
-	    
-#ifdef DEF_NETWORK_DEV
-	    /* 
-	     * If location is not local (remote XDMCP dtlogin) and 
-	     * remote accouting is enabled (networkDev start with /dev/...)
-	     * Set tty line name to match network device for accouting.  
-	     * Unless the resource was specifically set, default is value 
-	     * of DEF_NETWORK_DEV define (/dev/dtremote) 
-	     */
-	       
-            if ( d->displayType.location != Local && 
-		 networkDev && !strncmp(networkDev,"/dev/",5)) {
-	        ttyLine = networkDev+5;
-	    }
-#endif 
-
-#   ifdef PAM 
-	    PamAccounting( verify.argv[0], d->name, d->utmpId, user, 
-			   ttyLine, clientPid, ACCOUNTING, NULL);
-#   else
-	    solaris_accounting( verify.argv[0], d->name, d->utmpId, user, 
-				ttyLine, clientPid, ACCOUNTING, NULL);
-#   endif
-
-#   ifdef sun
-	    solaris_resetdevperm(ttyLine);
-#   endif
-	}
-#endif
-
-#if !defined(sun) && defined(HAS_PAM_LIBRARY)
-    _DtSvcPamCloseSession(progName, user, d->name);
+#ifdef HAS_PAM_LIBRARY
+	char *user = getEnv (verify.userEnviron, "USER");
+	_DtSvcPamCloseSession(progName, user, d->name);
 #endif
     }
 
@@ -509,12 +471,6 @@ ManageSession( struct display *d )
     }
     cde_startup_trace ("dtlogin", "xstartup-done");
 
-#ifdef sun
-    if ( solaris_setdevperm(d->gettyLine, verify.uid, verify.gid) == 0 ) {
-	SessionExit (d, OBEYSESS_DISPLAY);
-    }
-#endif
-
     clientPid = 0;
     if (!sigsetjmp (abortSession, 1)) {
 	signal (SIGTERM, catchTerm);
@@ -606,42 +562,8 @@ ManageSession( struct display *d )
     Debug ("Source reset program %s\n", d->reset);
     source (&verify, d->reset);
 
-    char* user = getEnv (verify.userEnviron, "USER");
-
-#if defined(PAM) || defined(SUNAUTH)
-    {
-	char* ttyLine = d->gettyLine;
-	    
-#   ifdef DEF_NETWORK_DEV
-	    /* 
-	     * If location is not local (remote XDMCP dtlogin) and 
-	     * remote accouting is enabled (networkDev start with /dev/...)
-	     * Set tty line name to match network device for accouting.  
-	     * Unless the resource was specifically set, default is value 
-	     * of DEF_NETWORK_DEV define (/dev/dtremote) 
-	     */
-	       
-            if ( d->displayType.location != Local && 
-		 networkDev && !strncmp(networkDev,"/dev/",5)) {
-	        ttyLine = networkDev+5;
-	    }
-#   endif 
-
-#   ifdef PAM
-	PamAccounting( verify.argv[0], d->name, d->utmpId, user, 
-		       ttyLine, clientPid, ACCOUNTING, NULL);
-#   else
-	solaris_accounting( verify.argv[0], d->name, d->utmpId, user, 
-			    ttyLine, clientPid, ACCOUNTING, NULL);
-#   endif
-
-#   ifdef sun
-	solaris_resetdevperm(ttyLine);
-#   endif
-    }
-#endif
-
-#if !defined(sun) && defined(HAS_PAM_LIBRARY)
+#ifdef HAS_PAM_LIBRARY
+    char *user = getEnv (verify.userEnviron, "USER");
     _DtSvcPamCloseSession(progName, user, d->name);
 #endif
 
@@ -1422,36 +1344,7 @@ StartClient( struct verify_info *verify, struct display *d, int *pidp )
 	/*
 	 *  do process accounting...
 	 */
-#if defined(PAM) || defined(SUNAUTH)
-	{
-	    char* ttyLine = d->gettyLine;
-	    
-#   ifdef DEF_NETWORK_DEV
-	    /* 
-	     * If location is not local (remote XDMCP dtlogin) and 
-	     * remote accouting is enabled (networkDev start with /dev/...)
-	     * Set tty line name to match network device for accouting.  
-	     * Unless the resource was specifically set, default is value 
-	     * of DEF_NETWORK_DEV define (/dev/dtremote) 
-	     */
-	       
-            if ( d->displayType.location != Local && 
-		 networkDev && !strncmp(networkDev,"/dev/",5)) {
-	        ttyLine = networkDev+5;
-	    }
-#   endif 
-
-#   ifdef PAM
-	    PamAccounting(verify->argv[0], d->name, d->utmpId, user, 
-			  ttyLine, getpid(), USER_PROCESS, NULL);
-#   else
-	    solaris_accounting(verify->argv[0], d->name, d->utmpId, user, 
-			       ttyLine, getpid(), USER_PROCESS, NULL);
-#   endif
-	}
-#endif
-
-#if !defined(sun) && defined(HAS_PAM_LIBRARY)
+#ifdef HAS_PAM_LIBRARY
 	_DtSvcPamOpenSession(progName, user, d->name);
 #endif
 
@@ -1527,13 +1420,7 @@ StartClient( struct verify_info *verify, struct display *d, int *pidp )
 
 
 
-#if defined(PAM)
-	if (PamSetCred( verify->argv[0], 
-			     user, verify->uid, verify->gid) > 0 ) {
-            Debug("Can't set User's Credentials (user=%s)\n",user);
-	    return(0);
-	} 
-#elif defined(HAS_PAM_LIBRARY)
+#ifdef HAS_PAM_LIBRARY
 #ifdef NGROUPS
 	gid = verify->groups[0];
 #else
@@ -1562,15 +1449,6 @@ StartClient( struct verify_info *verify, struct display *d, int *pidp )
 	    return 0;
 	}
 #endif
-
-#ifdef SUNAUTH 
-	if ( solaris_setcred(verify->argv[0], 
-			     user, verify->uid, verify->gid) > 0 ) {
-            Debug("Can't set User's Credentials (user=%s)\n",user);
-	    return(0);
-	}
-#endif /* SUNAUTH */
-
 
 #ifndef sun
 

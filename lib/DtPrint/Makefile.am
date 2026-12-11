@@ -22,10 +22,6 @@ $(VSCRIPT_DIR)/libDtPrint-exports.ver: $(EXPORTS_DIR)/libDtPrint.sym
 	$(AM_V_GEN)$(MAKE_VERSION_SCRIPT)
 
 
-if SOLARIS
-libDtPrint_la_CFLAGS += -DNO_REGCOMP
-endif
-
 libDtPrint_la_LIBADD = $(LIBHELP) $(LIBSVC) $(XMLIB) $(XTLIB) $(X11LIB)
 
 libDtPrint_la_SOURCES = PrintMsgs.c PrintDlgMgr.c PrintOptions.c PrintSetupB.c \

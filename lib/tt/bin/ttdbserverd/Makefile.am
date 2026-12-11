@@ -13,10 +13,6 @@ rpc_ttdbserver_CXXFLAGS = $(CDE_CXXFLAGS) -I$(srcdir)/../../slib -I$(srcdir)/../
 rpc_ttdbserver_LDADD = $(LIBTT) $(TIRPCLIB) ../../slib/libstt.a \
 		       ../../mini_isam/libisam.a
 
-if SOLARIS
-rpc_ttdbserver_LDADD += -lintl -lsocket -lnsl
-endif
-
 rpc_ttdbserver_SOURCES = db_server_functions.C \
 			 db_server_svc.C \
 			 dm_access_cache.C \

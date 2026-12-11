@@ -103,6 +103,10 @@ typedef struct termData {
     TermFont boldTermFont;		/* passed in bold term font	*/
     TermFont defaultTermFont;		/* default base term font	*/
     TermFont defaultBoldTermFont;	/* default bold term font	*/
+    XmFontList utf8DefaultFontList;	/* owned UTF-8 fallback list	*/
+    XFontStruct *utf8DefaultFont;	/* owned UTF-8 fallback font	*/
+    struct _DtTermXft *xft;		/* optional scalable renderer */
+    Boolean fontMetricsChanged;	/* finish fitting the grid on resize/expose */
 #ifdef	DKS
     unsigned char renderTermFontsNum;	/* number of above fonts	*/
     unsigned char baseFontIndex;	/* number of base font		*/
@@ -302,6 +306,7 @@ typedef struct termData {
     DtTermInsertCharMode  insertCharMode;	/* insert char mode		*/
     Boolean autoLineFeed;		/* if true, in auto LF mode	*/
     Boolean halfDuplex;			/* if true, half duplex		*/
+    Boolean bracketedPaste;		/* DEC private mode 2004	*/
 
     /*********************************************************************
      * Caps lock tracking

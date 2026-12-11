@@ -607,6 +607,9 @@ _DtTermFuncSoftReset(Widget w, int count, FunctionSource functionSource)
     tpd->keyboardLocked.escape  = False;
     _DtTermPrimInsertCharUpdate(w, DtTERM_INSERT_CHAR_OFF);
 
+    /* Reset bracketed paste on both soft and hard reset. */
+    tpd->bracketedPaste = False;
+
     /* vt 220 soft resets  (DECRST, DECSTBM, from spec) */
     tpd->autoWrapRight=True;   /* We are NOT following the vt spec here*/
     td->originMode=False;
@@ -936,6 +939,22 @@ _DtTermFuncTab(Widget w, int count, FunctionSource functionSource)
  *  #       #   ##  #    #  #    #  #   ##  #    #  #        ###
  *  ######  #    #  #    #  #    #  #    #   ####   ######   ###
  */
+
+void
+_DtTermColorEnhancement(Widget w, Boolean background, enhValue color)
+{
+    DtTermWidget tw = (DtTermWidget) w;
+    DtTermData td = tw->vt.td;
+    DtTermPrimData tpd = tw->term.tpd;
+
+    if (background)
+        td->enhBgColorState = color;
+    else
+        td->enhFgColorState = color;
+    (void) _DtTermPrimBufferSetEnhancement(tpd->termBuffer,
+            tpd->topRow + tpd->cursorRow, tpd->cursorColumn,
+            background ? enhBgColor : enhFgColor, color);
+}
 
 void
 _DtTermVideoEnhancement(Widget w,int value)

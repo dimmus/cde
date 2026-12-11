@@ -45,32 +45,13 @@ extern "C" {
 */
 typedef struct _DtEnh
 {
-    /* ANSI C requires bit fields to be int, signed int or unsigned int type */
-
-    /* 
-    ** The video enhancements.
-    */
+    /* Two unsigned-int groups keep the inline color tokens compact. */
+    unsigned int    fgColor       :25;
     unsigned int    video         :6;
-
-    /*  
-    ** FIELD_UNPROTECT  0
-    ** FIELD_PROTECT    1
-    ** FIELD_TRANSMIT   2
-    ** FIELD_END        3
-    */
-    unsigned int    field         :2;
-
-    /* 
-    ** index into color[0..15], on for foreground, on for background
-    */
-    unsigned int    fgColor       :4;
-    unsigned int    bgColor       :4;
-
-    /* 
-    ** FONT_NORMAL   0
-    ** FONT_LINEDRAW 1
-    */
     unsigned int    font          :1;
+
+    unsigned int    bgColor       :25;
+    unsigned int    field         :2;
 } DtTermEnhPart, *DtEnh;
 
 /* 

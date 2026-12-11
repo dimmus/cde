@@ -49,9 +49,12 @@
 #include "TermViewMenu.h"
 #include "TermViewP.h"
 #include "TermPrimFunction.h"
+#include "TermPrimBuffer.h"
+#include "TermPrimRenderP.h"
 #include "TermViewGlobalDialog.h"
 #include "TermViewTerminalDialog.h"
 #include "TermPrimMessageCatI.h"
+#include "TermPrimScroll.h"
 #include "TermPrimSelect.h"
 #include "TermFunction.h"
 
@@ -82,18 +85,6 @@ static void menuBarToggleCallback(Widget w, XtPointer client_data,
 	XtPointer call_data);
 static void cloneCallback(Widget w, XtPointer client_data,
 	XtPointer call_data);
-#ifdef	HPVUE
-static void helpVersionCallback(Widget w, XtPointer client_data,
-	XtPointer call_data);
-static void helpIntroCallback(Widget w, XtPointer client_data,
-	XtPointer call_data);
-static void helpTasksCallback(Widget w, XtPointer client_data,
-	XtPointer call_data);
-static void helpReferenceCallback(Widget w, XtPointer client_data,
-	XtPointer call_data);
-static void helpOnHelpCallback(Widget w, XtPointer client_data,
-	XtPointer call_data);
-#else	/* HPVUE */
 static void helpOverviewCallback(Widget w, XtPointer client_data,
 	XtPointer call_data);
 static void helpTableOfContentsCallback(Widget w, XtPointer client_data,
@@ -108,7 +99,6 @@ static void helpUsingHelpCallback(Widget w, XtPointer client_data,
 	XtPointer call_data);
 static void helpAboutDttermCallback(Widget w, XtPointer client_data,
 	XtPointer call_data);
-#endif	/* HPVUE */
 static void globalOptionsCallback(Widget w, XtPointer client_data,
 	XtPointer call_data);
 static void terminalOptionsCallback(Widget w, XtPointer client_data,
@@ -128,6 +118,8 @@ static void hardResetCallback(Widget w, XtPointer client_data,
 static void copyClipboardCallback(Widget w, XtPointer client_data,
         XtPointer call_data);
 static void pasteClipboardCallback(Widget w, XtPointer client_data,
+        XtPointer call_data);
+static void clearScrollbackCallback(Widget w, XtPointer client_data,
         XtPointer call_data);
 
 
@@ -397,7 +389,6 @@ extern char _DtTermViewMenuDefaultFonts[];
 typedef struct _fontArrayType {
     char *labelName;
     char *fontName;
-    XmFontList fontList;
 } fontArrayType;
 
 static fontArrayType *fontArray = (fontArrayType *) 0;
@@ -474,7 +465,6 @@ buildFontArray
 	    fontArray[i1].fontName = fontArray[i1].labelName;
 	    fontArray[i1].labelName = (char *) 0;
 	}
-	fontArray[i1].fontList = (XmFontList) 0;
 	/* bump the count... */
 	(void) i1++;
     }
@@ -608,20 +598,218 @@ createFontMenu
 static Widget
 findTermView(Widget w)
 {
-    Widget rc;
-    Widget posted;
+    while (w) {
+	Widget posted = XmIsRowColumn(w) ? XmGetPostedFromWidget(w) : NULL;
 
-    for (rc = w; rc && !XmIsRowColumn(rc); rc = XtParent(rc))
-	;
-    posted = rc ? XmGetPostedFromWidget(rc) : (Widget) 0;
-    for (w = posted ? posted : w;
-	    w && !XtIsShell(w) && !XtIsSubclass(w, dtTermViewWidgetClass);
-	    w = XtParent(w))
-	;
-    if (w && XtIsSubclass(w, dtTermViewWidgetClass)) {
-	return(w);
+	if (XtIsSubclass(w, dtTermViewWidgetClass))
+	    return w;
+	if (XtIsShell(w))
+	    break;
+	w = posted && posted != w ? posted : XtParent(w);
     }
-    return((Widget) 0);
+    return NULL;
+}
+
+static Widget appearanceView;
+
+static void
+forgetAppearanceView(Widget w, XtPointer closure, XtPointer data)
+{
+    _DtTermProcessLock();
+    if (appearanceView == w)
+	appearanceView = NULL;
+    _DtTermProcessUnlock();
+}
+
+static Widget
+appearanceTarget(void)
+{
+    Widget view;
+
+    _DtTermProcessLock();
+    view = appearanceView;
+    _DtTermProcessUnlock();
+    return view && !view->core.being_destroyed ? view : NULL;
+}
+
+static Widget
+appearanceTerm(Widget view)
+{
+    Widget term;
+
+    if (!view || view->core.being_destroyed)
+	return NULL;
+    term = _DtTermViewGetChild(view, DtTermTERM_WIDGET);
+    return term && !term->core.being_destroyed ? term : NULL;
+}
+
+static void
+notifyAppearanceChanged(Widget view, const char *kind)
+{
+    if (!view->core.being_destroyed)
+	XtCallCallbacks(view, DtNappearanceChangedCallback, (XtPointer)kind);
+}
+
+static const char *const themeNames[] = { "default", "dark", "light" };
+static Widget themeItems[XtNumber(themeNames)];
+
+static void
+chooseTheme(Widget w, XtPointer closure, XtPointer data)
+{
+    XmToggleButtonCallbackStruct *cb = data;
+    Widget view = appearanceTarget();
+    Widget term = appearanceTerm(view);
+
+    if (term && cb && cb->set) {
+	XtVaSetValues(term, "colorTheme", (String)closure, NULL);
+	notifyAppearanceChanged(view, "theme");
+    }
+}
+
+static void
+markTheme(Widget w, XtPointer closure, XtPointer data)
+{
+    Widget term = appearanceTerm(appearanceTarget());
+    String current = NULL;
+    size_t i;
+
+    if (term)
+	XtVaGetValues(term, "colorTheme", &current, NULL);
+    for (i = 0; i < XtNumber(themeNames); ++i)
+	XmToggleButtonGadgetSetState(themeItems[i],
+		current ? strcmp(current, themeNames[i]) == 0 : i == 0, False);
+}
+
+static void
+applyScalableFont(Widget w, XtPointer closure, XtPointer data)
+{
+    Widget view = closure;
+    Widget term = appearanceTerm(view);
+    XmSelectionBoxCallbackStruct *cb = data;
+    char *face, *suffix, *end;
+    String previous, savedFace;
+    int size, savedSize, width, height, ascent;
+    Boolean accepted;
+
+    if (!term || !cb || !XmStringGetLtoR(cb->value, XmFONTLIST_DEFAULT_TAG, &face))
+	return;
+
+    XtVaGetValues(term, "faceName", &previous, "faceSize", &savedSize, NULL);
+    size = savedSize;
+    suffix = strrchr(face, ':');
+    if (suffix && strncmp(suffix, ":size=", 6) == 0) {
+	long points = strtol(suffix + 6, &end, 10);
+
+	if (end == suffix + 6 || *end || points < 4 || points > 72) {
+	    XBell(XtDisplay(w), 0);
+	    XtFree(face);
+	    return;
+	}
+	size = (int)points;
+	*suffix = '\0';
+    }
+    if (!*face) {
+	XBell(XtDisplay(w), 0);
+	XtFree(face);
+	return;
+    }
+
+    savedFace = XtNewString(previous ? previous : "");
+    XtVaSetValues(term, "faceName", face, "faceSize", size, NULL);
+    accepted = _DtTermPrimXftGetMetrics(term, &width, &height, &ascent);
+    if (!accepted)
+	XtVaSetValues(term, "faceName", savedFace, "faceSize", savedSize, NULL);
+    XtFree(savedFace);
+    XtFree(face);
+    if (!accepted) {
+	XBell(XtDisplay(w), 0);
+	return;
+    }
+
+    XtDestroyWidget(w);
+    notifyAppearanceChanged(view, "font");
+}
+
+static void
+closeFontPrompt(Widget w, XtPointer closure, XtPointer data)
+{
+    XtDestroyWidget(w);
+}
+
+static void
+scalableFontDialog(Widget w, XtPointer closure, XtPointer data)
+{
+    Widget view = appearanceTarget();
+    Widget term = appearanceTerm(view), dialog;
+    String face = NULL;
+    int size = 12;
+    char value[256];
+    XmString label, text;
+    Arg args[3];
+
+    if (!term)
+	return;
+    XtVaGetValues(term, "faceName", &face, "faceSize", &size, NULL);
+    snprintf(value, sizeof(value), "%.240s:size=%d", face && *face ? face : "monospace", size);
+    text = XmStringCreateLocalized(value);
+    label = XmStringCreateLocalized(GETMESSAGE(NL_SETN_ViewMenu, 90,
+		"Fontconfig name and size (e.g. monospace:size=12)"));
+    XtSetArg(args[0], XmNselectionLabelString, label);
+    XtSetArg(args[1], XmNtextString, text);
+    XtSetArg(args[2], XmNautoUnmanage, False);
+    dialog = XmCreatePromptDialog(term, "scalableFont", args, XtNumber(args));
+    XmStringFree(label);
+    XmStringFree(text);
+    XtUnmanageChild(XmSelectionBoxGetChild(dialog, XmDIALOG_HELP_BUTTON));
+    /* Keep the prompt bound to the originating view, even if another
+     * window posts the shared menu before the user accepts it. */
+    XtAddCallback(dialog, XmNokCallback, applyScalableFont, view);
+    XtAddCallback(dialog, XmNcancelCallback, closeFontPrompt, NULL);
+    XtManageChild(dialog);
+}
+
+static void
+bitmapFont(Widget w, XtPointer closure, XtPointer data)
+{
+    Widget view = appearanceTarget();
+    Widget term = appearanceTerm(view);
+
+    if (term) {
+	XtVaSetValues(term, "faceName", "", NULL);
+	notifyAppearanceChanged(view, "font");
+    }
+}
+
+static void
+createAppearanceMenu(Widget termView, Widget menu)
+{
+    Widget submenu;
+    Arg args[2];
+
+    XtSetArg(args[0], XmNradioBehavior, True);
+    XtSetArg(args[1], XmNradioAlwaysOne, True);
+    submenu = createPulldown(menu, "ColorTheme", args, XtNumber(args));
+    themeItems[0] = _DtTermViewCreateToggleButton(submenu,
+	    GETMESSAGE(NL_SETN_ViewMenu, 86, "Default"), NoSymbol,
+	    NULL, NULL, chooseTheme, (XtPointer)themeNames[0]);
+    themeItems[1] = _DtTermViewCreateToggleButton(submenu,
+	    GETMESSAGE(NL_SETN_ViewMenu, 87, "Dark"), NoSymbol,
+	    NULL, NULL, chooseTheme, (XtPointer)themeNames[1]);
+    themeItems[2] = _DtTermViewCreateToggleButton(submenu,
+	    GETMESSAGE(NL_SETN_ViewMenu, 88, "Light"), NoSymbol,
+	    NULL, NULL, chooseTheme, (XtPointer)themeNames[2]);
+    XtAddCallback(submenu, XmNmapCallback, markTheme, NULL);
+    (void) _DtTermViewCreateCascadeButton(menu, submenu,
+	    GETMESSAGE(NL_SETN_ViewMenu, 85, "Color Theme"), NoSymbol,
+	    NULL, NULL, NULL, NULL);
+    if (_DtTermPrimXftAvailable(_DtTermViewGetChild(termView, DtTermTERM_WIDGET))) {
+	(void) _DtTermViewCreatePushButton(menu,
+		GETMESSAGE(NL_SETN_ViewMenu, 89, "Scalable Font..."), NoSymbol,
+		NULL, NULL, scalableFontDialog, NULL);
+	(void) _DtTermViewCreatePushButton(menu,
+		GETMESSAGE(NL_SETN_ViewMenu, 91, "Use Bitmap Font"), NoSymbol,
+		NULL, NULL, bitmapFont, NULL);
+    }
 }
 
 /* The "Options" pulldown is filled in the first time it is about to be
@@ -670,6 +858,7 @@ buildOptionsMenu(Widget termView)
     (void) createSizeMenu(termView, menu);
 
     (void) createFontMenu(termView, menu);
+    createAppearanceMenu(termView, menu);
 
     i = 0;
     submenu = createPulldown(menu, "Reset", arglist, i);
@@ -698,10 +887,19 @@ static void
 optionsCascadingCallback(Widget w, XtPointer client_data,
 	XtPointer call_data)
 {
-    Widget termView;
+    Widget termView = client_data ? (Widget)client_data : findTermView(w);
 
     _DtTermProcessLock();
-    if (!optionsBuilt && (termView = findTermView(w))) {
+    /* The menubar knows its view; the shared popup resolves its poster.
+     * Nested pulldowns can otherwise still point at the previous window. */
+    if (appearanceView != termView) {
+	if (appearanceView)
+	    XtRemoveCallback(appearanceView, XmNdestroyCallback, forgetAppearanceView, NULL);
+	appearanceView = termView;
+	if (appearanceView)
+	    XtAddCallback(appearanceView, XmNdestroyCallback, forgetAppearanceView, NULL);
+    }
+    if (!optionsBuilt && termView) {
 	(void) buildOptionsMenu(termView);
     }
     _DtTermProcessUnlock();
@@ -720,9 +918,9 @@ CreateMenu(Widget termView, Widget parent, Boolean menuBar,
     static Widget pulldown[numPulldowns];
     static Widget popupMenu = (Widget) 0;
     int pc;
-#if defined(NOTDEF) || defined(HPVUE)
+#ifdef	NOTDEF
     Widget button;
-#endif	/* NOTDEF || HPVUE */
+#endif	/* NOTDEF */
     Arg arglist[20];
     Arg *newArglist;
     int i;
@@ -838,6 +1036,10 @@ CreateMenu(Widget termView, Widget parent, Boolean menuBar,
                   pasteClipboardCallback, NULL);
 	(void) XtFree(accelerator);
 	(void) XtFree(acceleratorText);
+
+	(void) _DtTermViewCreatePushButton(pulldown[pc],
+			  GETMESSAGE(NL_SETN_ViewMenu,84, "Clear Scrollback"),
+			  NoSymbol, NULL, NULL, clearScrollbackCallback, NULL);
     }
     if (menuBar || firstPopup) {
 #ifdef	PULLDOWN_ACCELERATORS
@@ -874,7 +1076,7 @@ CreateMenu(Widget termView, Widget parent, Boolean menuBar,
 		NoSymbol, NULL, NULL, NULL, NULL);
 #endif	/* PULLDOWN_ACCELERATORS */
 	(void) XtAddCallback(cascade, XmNcascadingCallback,
-		optionsCascadingCallback, (XtPointer) 0);
+		optionsCascadingCallback, menuBar ? (XtPointer)termView : NULL);
     }
 
     (void) pc++;
@@ -882,68 +1084,6 @@ CreateMenu(Widget termView, Widget parent, Boolean menuBar,
 	i = 0;
 	pulldown[pc] = createPulldown(topLevel, "Help", arglist, i);
 
-#ifdef	HPVUE
-	ks = XStringToKeysym(GETMESSAGE(NL_SETN_ViewMenu,49, "O"));
-	button = _DtTermViewCreatePushButton(pulldown[pc], 
-	         (GETMESSAGE(NL_SETN_ViewMenu,48, "Overview")),
-		 ks,
-		 NULL, NULL, helpIntroCallback, NULL);
-
-	button = _DtTermViewCreateSeparator(pulldown[pc], "Separator");
-
-	ks = XStringToKeysym(GETMESSAGE(NL_SETN_ViewMenu,51,"T"));
-	button = _DtTermViewCreatePushButton(pulldown[pc], 
-	         (GETMESSAGE(NL_SETN_ViewMenu,50, "Tasks")),
-		 ks,
-		 NULL, NULL, helpTasksCallback, NULL);
-	(void) XtSetSensitive(button, False);
-
-	ks = XStringToKeysym(GETMESSAGE(NL_SETN_ViewMenu,53,"R"));
-	button = _DtTermViewCreatePushButton(pulldown[pc], 
-	         (GETMESSAGE(NL_SETN_ViewMenu,52, "Reference")),
-		 ks,
-		 NULL, NULL, helpReferenceCallback, NULL) ;
-
-	ks = XStringToKeysym(GETMESSAGE(NL_SETN_ViewMenu,55,"O"));
-	button = _DtTermViewCreatePushButton(pulldown[pc], 
-	         (GETMESSAGE(NL_SETN_ViewMenu,54, "On Item")),
-		 ks,
-		 NULL, NULL, NULL, NULL);
-	(void) XtSetSensitive(button, False);
-
-	button = _DtTermViewCreateSeparator(pulldown[pc], "Separator");
-
-	ks = XStringToKeysym(GETMESSAGE(NL_SETN_ViewMenu,57,"U"));
-	button = _DtTermViewCreatePushButton(pulldown[pc], 
-	         (GETMESSAGE(NL_SETN_ViewMenu,56, "Using Help")),
-		ks,
-		NULL, NULL, helpOnHelpCallback, NULL);
-
-	button = _DtTermViewCreateSeparator(pulldown[pc], "Separator");
-
-	ks = XStringToKeysym(GETMESSAGE(NL_SETN_ViewMenu,59,"A"));
-	button = _DtTermViewCreatePushButton(pulldown[pc], 
-	        (GETMESSAGE(NL_SETN_ViewMenu,82, "About Terminal")),
-		ks,
-		NULL, NULL, helpVersionCallback, NULL);
-    }
-
-    if (menuBar || firstPopup) {
-#ifdef	PULLDOWN_ACCELERATORS
-	ks = XStringToKeysym(GETMESSAGE(NL_SETN_ViewMenu,61,"H"));
-    cascade = _DtTermViewCreateCascadeButton(menu, pulldown[pc], 
-	         (GETMESSAGE(NL_SETN_ViewMenu,60, "Help")),
-		ks,
-		NULL, NULL, NULL, NULL);
-#else	/* PULLDOWN_ACCELERATORS */
-	cascade = _DtTermViewCreateCascadeButton(menu, pulldown[pc], 
-	        (GETMESSAGE(NL_SETN_ViewMenu,60, "Help")),
-		NoSymbol, NULL, NULL, NULL, NULL);
-#endif	/* PULLDOWN_ACCELERATORS */
-    }
-
-
-#else	/* HPVUE */
 	ks = XStringToKeysym(GETMESSAGE(NL_SETN_ViewMenu,65, "v"));
 	(void)_DtTermViewCreatePushButton(pulldown[pc], 
 	         (GETMESSAGE(NL_SETN_ViewMenu,64, "Overview")),
@@ -1006,7 +1146,6 @@ CreateMenu(Widget termView, Widget parent, Boolean menuBar,
 		NoSymbol, NULL, NULL, NULL, NULL);
 #endif	/* PULLDOWN_ACCELERATORS */
     }
-#endif	/* HPVUE */
     if (menuBar) {
 	/* this is the help button... */
 	i = 0;
@@ -1273,72 +1412,6 @@ cloneCallback(Widget w, XtPointer client_data, XtPointer call_data)
     (void) DtTermViewCloneCallback(cw, client_data, call_data);
 }
 
-#ifdef	HPVUE
-/*ARGSUSED*/
-static void
-helpVersionCallback(Widget w, XtPointer client_data, XtPointer call_data)
-{
-    Widget cw;
-
-    _DtTermProcessLock();
-    cw = currentWidget;
-    _DtTermProcessUnlock();
-
-    (void) _DtTermViewMapHelp(cw, "Terminal", "_copyright");
-}
-
-/*ARGSUSED*/
-static void
-helpIntroCallback(Widget w, XtPointer client_data, XtPointer call_data)
-{
-    Widget cw;
-
-    _DtTermProcessLock();
-    cw = currentWidget;
-    _DtTermProcessUnlock();
-
-    (void) _DtTermViewMapHelp(cw, "Terminal", "_hometopic");
-}
-
-/*ARGSUSED*/
-static void
-helpTasksCallback(Widget w, XtPointer client_data, XtPointer call_data)
-{
-    Widget cw;
-
-    _DtTermProcessLock();
-    cw = currentWidget;
-    _DtTermProcessUnlock();
-
-    (void) _DtTermViewMapHelp(cw, "Terminal", "UsingTermEmulators");
-}
-
-/*ARGSUSED*/
-static void
-helpReferenceCallback(Widget w, XtPointer client_data, XtPointer call_data)
-{
-    Widget cw;
-
-    _DtTermProcessLock();
-    cw = currentWidget;
-    _DtTermProcessUnlock();
-
-    (void) _DtTermViewMapHelp(cw, "Terminal", "dtterm1x");
-}
-
-/*ARGSUSED*/
-static void
-helpOnHelpCallback(Widget w, XtPointer client_data, XtPointer call_data)
-{
-    Widget cw;
-
-    _DtTermProcessLock();
-    cw = currentWidget;
-    _DtTermProcessUnlock();
-
-    (void) _DtTermViewMapHelp(cw, "Help4Help", "_hometopic");
-}
-#else	/* HPVUE */
 
 /*ARGSUSED*/
 static void
@@ -1431,7 +1504,6 @@ helpAboutDttermCallback(Widget w, XtPointer client_data, XtPointer call_data)
 
     (void) _DtTermViewMapHelp(cw, "Terminal", "_copyright");
 }
-#endif	/* HPVUE */
 
 static void
 raiseDialog(Widget w)
@@ -1535,72 +1607,73 @@ defaultSizeCallback(Widget w, XtPointer client_data, XtPointer call_data)
     }
 }
 
+/* Apply the bitmap selection without switching renderers or notifying.
+ * The session setter also uses this, independently of the shared menu. */
+static Boolean
+setBitmapFont(DtTermViewWidget tw, long index)
+{
+    XmFontList fontList;
+    String name = NULL;
+
+    if (index == fontSizeTogglesDefault) {
+	fontList = tw->termview.defaultFontList;
+    } else {
+	XrmValue from, to;
+
+	if (index < 0 || index >= fontArrayCount)
+	    return False;
+	from.size = strlen(fontArray[index].fontName);
+	from.addr = (XtPointer)fontArray[index].fontName;
+	to.size = sizeof(fontList);
+	to.addr = (XtPointer)&fontList;
+	if (!XtConvertAndStore((Widget)tw, XmRString, &from, XmRFontList, &to))
+	    return False;
+	name = XtNewString(fontArray[index].fontName);
+    }
+
+    XtFree(tw->termview.userFontName);
+    tw->termview.userFontName = name;
+    if (tw->termview.fontList != fontList)
+	XtVaSetValues((Widget)tw, DtNuserFont, fontList, NULL);
+    tw->termview.currentFontToggleButtonIndex = index;
+    return True;
+}
+
+static void
+selectLegacyFont(long index, XtPointer call_data)
+{
+    XmToggleButtonCallbackStruct *cb = call_data;
+    Widget view, term;
+    Boolean accepted;
+
+    if (!cb || !cb->set)
+	return;
+    view = appearanceTarget();
+    term = appearanceTerm(view);
+    if (!term)
+	return;
+
+    _DtTermProcessLock();
+    accepted = setBitmapFont((DtTermViewWidget)view, index);
+    _DtTermProcessUnlock();
+    if (accepted && appearanceTerm(view)) {
+	XtVaSetValues(term, "faceName", "", NULL);
+	notifyAppearanceChanged(view, "font");
+    }
+}
+
 /*ARGSUSED*/
 static void
 fontChangeCallback(Widget w, XtPointer client_data, XtPointer call_data)
 {
-    DtTermViewWidget tw;
-    XrmValue from;
-    XrmValue to;
-    Arg al[10];
-    int ac;
-    long i1;
-
-    _DtTermProcessLock();
-    tw = (DtTermViewWidget) currentWidget;
-
-    i1 = (long) client_data;
-
-    /* generate the fontlist from the font... */
-    from.size = strlen(fontArray[i1].fontName);
-    from.addr = (XtPointer) fontArray[i1].fontName;
-    to.size = sizeof(fontArray[i1].fontList);
-    to.addr = (XtPointer) &fontArray[i1].fontList;
-    if (!XtConvertAndStore((Widget) tw, XmRString, &from, XmRFontList,
-	    &to)) {
-	/* Unable to convert to a fontlist.  For now, let's just
-	 * ignore it and return...
-	 */
-        _DtTermProcessUnlock();
-	return;
-    }
-
-    if (tw->termview.userFontName)
-        XtFree(tw->termview.userFontName);
-    tw->termview.userFontName = XtNewString(fontArray[i1].fontName);
-
-    if (tw->termview.fontList != fontArray[i1].fontList) {
-	ac = 0;
-	(void) XtSetArg(al[ac], DtNuserFont, fontArray[i1].fontList); ac++;
-	(void) XtSetValues((Widget) tw, al, ac);
-    }
-    tw->termview.currentFontToggleButtonIndex = i1;
-    _DtTermProcessUnlock();
+    selectLegacyFont((long)client_data, call_data);
 }
 
 /*ARGSUSED*/
 static void
 defaultFontCallback(Widget w, XtPointer client_data, XtPointer call_data)
 {
-    DtTermViewWidget tw;
-    Arg al[10];
-    int ac;
-
-    _DtTermProcessLock();
-    tw = (DtTermViewWidget) currentWidget;
-    _DtTermProcessUnlock();
-
-    if (tw->termview.userFontName)
-	    XtFree(tw->termview.userFontName);
-    tw->termview.userFontName = NULL;
-
-    if (tw->termview.fontList != tw->termview.defaultFontList) {
-	ac = 0;
-	(void) XtSetArg(al[ac], DtNuserFont, tw->termview.defaultFontList);
-		ac++;
-	(void) XtSetValues((Widget) tw, al, ac);
-    }
-    tw->termview.currentFontToggleButtonIndex = fontSizeTogglesDefault;
+    selectLegacyFont(fontSizeTogglesDefault, call_data);
 }
 /*ARGSUSED*/
 static void
@@ -1665,6 +1738,24 @@ pasteClipboardCallback(Widget w, XtPointer client_data, XtPointer call_data)
     (void) _DtTermPrimSelectPasteClipboard(tw);
 }
 
+static void
+clearScrollbackCallback(Widget w, XtPointer client_data, XtPointer call_data)
+{
+    Widget termView;
+    Widget term;
+
+    (void) client_data;
+    (void) call_data;
+    termView = findTermView(w);
+    if (!termView) {
+	return;
+    }
+    term = _DtTermViewGetChild(termView, DtTermTERM_WIDGET);
+    if (term) {
+	(void) _DtTermPrimClearScrollback(term);
+    }
+}
+
 int
 _DtTermViewGetUserFontListIndex
 (
@@ -1691,10 +1782,9 @@ _DtTermViewSetUserFontListIndex
     _DtTermWidgetToAppContext(w);
 
     _DtTermAppLock(app);
+    _DtTermProcessLock();
 
-    /* map from 0 for default, index + 1 for specific buttons to currect
-     * desired button...
-     */
+    /* Map the saved index to the corresponding bitmap font or Default. */
     if (i1 == 0) {
 	i1 = fontSizeTogglesDefault;
     } else {
@@ -1706,14 +1796,7 @@ _DtTermViewSetUserFontListIndex
 	i1 = fontSizeTogglesDefault;
     }
 
-    /* set up for the callback... */
-    _DtTermProcessLock();
-    currentWidget = w;
-    if (i1 == fontSizeTogglesDefault) {
-	(void) defaultFontCallback(w, (XtPointer) i1, (XtPointer) 0);
-    } else {
-	(void) fontChangeCallback(w, (XtPointer) i1, (XtPointer) 0);
-    }
+    (void) setBitmapFont((DtTermViewWidget)w, i1);
     _DtTermProcessUnlock();
     _DtTermAppUnlock(app);
 }

@@ -49,13 +49,15 @@ typedef struct _VtFontInfoRec {
     short id;
 } VtFontRec, *VtFont;
     
+#define TERM_ANSI_COLORS 16
+#define TERM_LEGACY_COLORS 8
+
 typedef struct _VtColorPairRec {
     XColor fg;
     XColor bg;
     XColor hb;
-    Boolean fgCommon;
+    Boolean allocated;
     Boolean hbValid;
-    Boolean bgCommon;
     Boolean initialized;
 } VtColorPairRec, *VtColorPair;
 
@@ -65,8 +67,8 @@ typedef struct _VtsaveCursor {
     short cursorColumn;   /* to save current column */
     char enhFieldState; /* to save current Char Erase state   */
     char enhVideoState; /* to save current video enhancements */
-    char enhFgColorState;   /* index into color pair for fg text color*/
-    char enhBgColorState;   /* index into color pair for bg text color */
+    enhValue enhFgColorState; /* saved foreground color token */
+    enhValue enhBgColorState; /* saved background color token */
     Boolean originMode;  /* to save current origin mode        */
     Boolean wrapMode;    /* to save current Wrap mode    */
     int *GL;			/* left graphics character set	*/
@@ -122,7 +124,20 @@ typedef struct _DtTermDataRec {
     /*********************************************************************
      * Colors
      */
-    VtColorPairRec colorPairs[9];	/* color pair pixels		*/
+    VtColorPairRec colorPairs[1 + TERM_ANSI_COLORS];
+    /* Keep low-depth RGB approximations independent of the live palette. */
+    VtColorPairRec rgbFallbackPairs[1 + TERM_LEGACY_COLORS];
+    Colormap colorMap;
+    Pixel defaultForeground;
+    Pixel defaultBackground;
+    Pixmap defaultBackgroundPixmap;
+    Boolean themePixelsAllocated;
+    Boolean rgbVisualKnown;
+    Boolean rgbTrueColor;
+    struct {
+        unsigned long max;
+        unsigned int shift;
+    } rgbChannels[3];
 
     /*********************************************************************
      * User (and other) Function keys
@@ -144,8 +159,8 @@ typedef struct _DtTermDataRec {
     int terminalId;          /* 220, 100, 101, 102  */
     char enhVideoState;		/* current video enhancement state	*/
     char enhFieldState;		/* current field enhancement state	*/
-    char enhFgColorState;	/* current fg color enhancement state	*/
-    char enhBgColorState;	/* current bg color enhancement state	*/
+    enhValue enhFgColorState;   /* current foreground color token */
+    enhValue enhBgColorState;   /* current background color token */
     char enhFontState;		/* current font enhancement state	*/
 
     VtSaveCursorRec saveCursor ;

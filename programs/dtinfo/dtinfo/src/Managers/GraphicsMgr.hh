@@ -53,7 +53,7 @@ class GraphicAgent;
 class DisplayGraphic;
 
 
-#if defined(SVR4) || defined(hpux)
+#if defined(SVR4)
 #define pid_type pid_t 
 #else
 #define pid_type int

@@ -33,7 +33,7 @@
 #include "TermColor.h"
 #include "TermBuffer.h"
 
-#define	ourColorPair	(values[(int) enhFgColor])
+#define	ourFgColor	(values[(int) enhFgColor])
 #define	ourBgColor	(values[(int) enhBgColor])
 #define	ourFont		(values[(int) enhFont])
 #define	ourVideo	(values[(int) enhVideo])
@@ -42,30 +42,12 @@ void
 _DtTermEnhProc(Widget w, enhValues values, TermEnhInfo info)
 {
 
-    DtTermWidget tw = (DtTermWidget) w;
-    DtTermData td = tw->vt.td;
+	    DtTermWidget tw = (DtTermWidget) w;
+	    DtTermData td = tw->vt.td;
 
-    /* initialize the color pair if we need to... */
-    if (!td->colorPairs[ourColorPair].initialized) {
-	(void) _DtTermColorInitializeColorPair(w,
-		&td->colorPairs[ourColorPair]);
-    }
-    if (!td->colorPairs[ourBgColor].initialized) {
-	(void) _DtTermColorInitializeColorPair(w,
-		&td->colorPairs[ourBgColor]);
-    }
-
-    /* take care of video enhancements...
-     */
-    /* half bright (picks fg color) ... */
-    if (IS_HALF_BRIGHT(ourVideo) && td->colorPairs[ourColorPair].hbValid) {
-	info->fg = td->colorPairs[ourColorPair].hb.pixel;
-    } else {
-	info->fg = td->colorPairs[ourColorPair].fg.pixel;
-    }
-
-    /* background is always background... */
-    info->bg = td->colorPairs[ourBgColor].bg.pixel;
+	    info->fg = _DtTermColorPixel(w, ourFgColor, False,
+		    IS_HALF_BRIGHT(ourVideo) != 0);
+	    info->bg = _DtTermColorPixel(w, ourBgColor, True, False);
 
     /* if inverse video, swap fg and bg... */
     if (IS_INVERSE(ourVideo)) {

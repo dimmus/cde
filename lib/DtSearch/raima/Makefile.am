@@ -8,11 +8,7 @@ libraima_la_CFLAGS = $(CDE_CFLAGS) -DCDE_INSTALLATION_TOP=\"$(CDE_INSTALLATION_T
 		     -DCDE_CONFIGURATION_TOP=\"$(CDE_CONFIGURATION_TOP)\" \
 		     -DNO_TRANS -DUNIX -D_POSIX_SOURCE -DMULTIBYTE
 
-if SOLARIS
-libraima_la_CFLAGS += -D_XOPEN_SOURCE=500
-else
 libraima_la_CFLAGS += -D_XOPEN_SOURCE=700
-endif
 
 
 libraima_la_SOURCES = alloc.c     cmtype.c   connect.c \

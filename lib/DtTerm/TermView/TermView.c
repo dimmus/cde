@@ -483,6 +483,12 @@ static XtResource resources[] =
 	XmRPointer, (XtPointer) NULL
     },
     {
+	DtNappearanceChangedCallback, DtCCallback, XmRCallback,
+	sizeof(XtCallbackList),
+	XtOffsetOf( struct _DtTermViewRec, termview.appearanceChangedCallback),
+	XmRPointer, (XtPointer) NULL
+    },
+    {
 	DtNsubprocessPid, DtCSubprocessPid, XmRInt, sizeof(int),
 	XtOffsetOf( struct _DtTermViewRec, termview.subprocessPid),
 	XtRImmediate, (XtPointer) -1
@@ -2018,13 +2024,8 @@ hyperlinkCallback
 	(void) XtSetArg(al[ac], DtNrows, 20);				ac++;
 	(void) XtSetArg(al[ac], XmNtitle, GETMESSAGE(NL_SETN_View, 4, "Terminal - Man Page"));ac++;
 	quickHelpDialog = DtCreateHelpQuickDialog(w, "helpDialog", al, ac);
-#ifdef	HPVUE
-	(void) XtAddCallback(quickHelpDialog, XmNokCallback,
-		destroyHelp, (XtPointer) 0);
-#else	/* HPVUE */
 	(void) XtAddCallback(quickHelpDialog, DtNcloseCallback,
 		destroyHelp, (XtPointer) 0);
-#endif	/* HPVUE */
 	(void) XtManageChild(quickHelpDialog);
 	break;
 
@@ -2054,13 +2055,8 @@ _DtTermViewMapHelp(Widget w, char *volume, char *id)
 	tw->termview.helpWidget = DtCreateHelpDialog(w, "helpDialog",
 		arglist, i);
 #ifdef	BOGUS
-#ifdef	HPVUE
-	(void) XtAddCallback(tw->termview.helpWidget, XmNokCallback,
-		closeHelp, (XtPointer) 0);
-#else	/* HPVUE */
 	(void) XtAddCallback(tw->termview.helpWidget, DtNcloseCallback,
 		closeHelp, (XtPointer) 0);
-#endif	/* HPVUE */
 #endif	/* BOGUS */
 	(void) XtAddCallback(tw->termview.helpWidget, DtNcloseCallback,
 		closeHelp, (XtPointer) 0);

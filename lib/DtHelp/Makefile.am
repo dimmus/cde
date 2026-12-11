@@ -19,10 +19,6 @@ libDtHelp_la_CFLAGS = $(CDE_CFLAGS) -I$(srcdir)/il -I$(srcdir)/jpeg -I$(srcdir)/
 libDtHelp_la_LIBADD = il/libil.la $(LIBSVC) $(XMLIB) $(XTLIB) $(XPMLIB) \
 		      $(X11LIB) $(JPEGLIB) $(LTLIBICONV) $(MATHLIB)
 
-if SOLARIS
-libDtHelp_la_LIBADD += -lw -lgen
-endif
-
 
 libDtHelp_la_SOURCES = Actions.c       AsciiSpc.c      Callbacks.c \
 		       Destroy.c       Environ_c.c     FileListUtils.c \

@@ -99,8 +99,6 @@ extern void _DtTermParseFontG3(Widget w);
 extern void _DtTermParseStatus(Widget w);
 extern void _DtTermChangeTextParam(Widget w);
 extern void _DtTermSaveChar(Widget w);
-extern void _DtTermS7C1T(Widget w);
-extern void _DtTermS8C1T(Widget w) ;
 extern void _DtTermSetCharEraseMode(Widget w);
 extern void _DtTermSingleWide(Widget w);
 extern void _DtTermDoubleHigh(Widget w);

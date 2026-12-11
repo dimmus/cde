@@ -5,10 +5,6 @@ noinst_LIBRARIES = libCommon.a
 libCommon_a_CXXFLAGS = $(CDE_CXXFLAGS) -I$(srcdir)/../../include -I$(srcdir)/../../include/utils -I$(srcdir)/lib \
 		       -DDL_NOT_DYNAMIC -DUSE_SOCKSTREAM
 
-if SOLARIS
-libCommon_a_CXXFLAGS += -DMMAP_NORESERVE
-endif
-
 libCommon_a_SOURCES = APOPServer.C \
 		      AUTOServer.C \
 		      Buffer.C \

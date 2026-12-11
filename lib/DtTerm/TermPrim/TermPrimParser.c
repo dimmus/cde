@@ -142,7 +142,8 @@ _DtTermPrimParse
     ParserContext   context = GetParserContext(w);
     StateEntry      thisEntry;
     StateEntry      thisPreParseEntry;
-    unsigned char  *index;
+    unsigned char  *index = NULL;
+    Boolean         ascii = parseCharLen == 1 && *parseChar < 0x80;
 
 #ifdef    NOCODE
     /*
@@ -155,10 +156,16 @@ _DtTermPrimParse
     }
 #endif /* NOCODE */
 
-    if (parseCharLen == 1) {
+    if (ascii) {
 	*context->inputChar = *parseChar;
+    } else if (parseCharLen == 1) {
+	/* A lone high byte from ParseInput is malformed. Give string
+	 * actions a valid replacement, not the original raw byte.
+	 */
+	memcpy(context->inputChar, "\xef\xbf\xbd", 3);
+	parseCharLen = 3;
     } else {
-	(void) memmove(context->inputChar, parseChar, parseCharLen);
+	(void) memcpy(context->inputChar, parseChar, parseCharLen);
     }
     context->inputCharLen = parseCharLen;
 
@@ -170,7 +177,7 @@ _DtTermPrimParse
 	static Boolean first = True;
 	char *c;
 
-	if (parseCharLen == 1) {
+	if (ascii) {
 	    _DtTermProcessLock();
 	    if (first) {
 		if (!(c = getenv("dttermDebugParseChar"))) {
@@ -191,20 +198,20 @@ _DtTermPrimParse
     /*
     ** Determine which state entry to use.
     */
-    thisPreParseEntry = context->stateTable->statePreParseEntry;
+    thisPreParseEntry = ascii ? context->stateTable->statePreParseEntry : NULL;
     thisEntry = context->stateTable->stateEntry;
-    if (!(index = context->stateTable->index)) {
+    if (ascii && !(index = context->stateTable->index)) {
 	index = buildStateIndex(context->stateTable);
     }
 
-    /* first run through the preParse entry... */
-    if (thisPreParseEntry && (parseCharLen == 1) && index) {
+    /* Only ASCII can match a protocol byte or a pre-parse control. */
+    if (thisPreParseEntry && index) {
 	if (NO_PRE_PARSE_ENTRY == index[256 + *parseChar]) {
 	    thisPreParseEntry = (StateEntry) 0;
 	} else {
 	    thisPreParseEntry += index[256 + *parseChar];
 	}
-    } else if (thisPreParseEntry && (parseCharLen == 1)) {
+    } else if (thisPreParseEntry) {
 	while ((*parseChar < thisPreParseEntry->lower) ||
 		(*parseChar > thisPreParseEntry->upper)) {
 	    thisPreParseEntry++;
@@ -242,17 +249,12 @@ _DtTermPrimParse
 	return(!context->stateTable->startState);
     }
 
-    /* HACK ALERT!!!!
-     *
-     * We need two different search algorithms - the first to deal
-     * with single byte characters, the second to deal with multi-byte
-     * characters.  For now, we will match multi-byte character with
-     * the parse entry that covers 0..255.  If we find that this will
-     * not work for everything, we may need to rethink this.
+    /* Non-ASCII scalars can only take the state's catch-all transition,
+     * e.g. to append text inside an OSC string.
      */
-    if ((parseCharLen == 1) && index) {
+    if (index) {
 	thisEntry += index[*parseChar];
-    } else if (parseCharLen == 1) {
+    } else if (ascii) {
 	while ((*parseChar < thisEntry->lower) ||
 		(*parseChar > thisEntry->upper))
 	{

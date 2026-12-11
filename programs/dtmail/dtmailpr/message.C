@@ -52,7 +52,6 @@
 #include <Dt/LocaleXlate.h>
 #include <locale.h>
 #include <strings.h>
-#include "utils/str_utils.h"
 
 
 DmxMsg::DmxMsg (void)

@@ -48,7 +48,7 @@
 
 
 /*
-** The line buffers of a multibyte locale are cell arrays, one cell per
+** The line buffers are cell arrays, one cell per
 ** column (see TermPrimBufferP.h).  Column lookups are therefore O(1),
 ** and the only widths ever computed are those of new characters.
 */
@@ -131,37 +131,106 @@ _primBufferOverwriteWc
           short      *returnCount   /* count of characters in overflow buffer */
 );
 
-#ifdef USE_SUN_WCWIDTH_PATCH
-#include <limits.h>
-/*
-**  A small workaround for systems that don't have wcwidth...
-*/
-int
-sun_wcwidth
-(
-    const wchar_t wc
-)
+static Boolean
+unicodeScalar(unsigned long code)
 {
-    int status;
-    char mbstr[MB_LEN_MAX + 1];
-
-    status = wctomb(mbstr, wc);
-
-    if (status > 0)
-       return(euccol(mbstr));
-    else
-       return(status);
+    return code <= 0x10ffff && (code < 0xd800 || code > 0xdfff);
 }
-#endif /*  USE_SUN_WCWIDTH_PATCH */
 
-/*
-** the number of cells (columns) a character takes: 2 or 1 (see
-** CELL_WIDTH())...
-*/
+size_t
+_DtTermUtf8Encode(wchar_t wc, char out[4])
+{
+    unsigned long code = (unsigned long) wc;
+
+    if (!unicodeScalar(code))
+        code = 0xfffd;
+    if (code < 0x80) {
+        out[0] = (char) code;
+        return 1;
+    }
+    if (code < 0x800) {
+        out[0] = (char) (0xc0 | (code >> 6));
+        out[1] = (char) (0x80 | (code & 0x3f));
+        return 2;
+    }
+    if (code < 0x10000) {
+        out[0] = (char) (0xe0 | (code >> 12));
+        out[1] = (char) (0x80 | ((code >> 6) & 0x3f));
+        out[2] = (char) (0x80 | (code & 0x3f));
+        return 3;
+    }
+    out[0] = (char) (0xf0 | (code >> 18));
+    out[1] = (char) (0x80 | ((code >> 12) & 0x3f));
+    out[2] = (char) (0x80 | ((code >> 6) & 0x3f));
+    out[3] = (char) (0x80 | (code & 0x3f));
+    return 4;
+}
+
+/* Unicode 16.0.0 East_Asian_Width W/F intervals, excluding General_Category
+ * M* (marks occupy one cell in dtterm). Ambiguous characters are narrow. */
+static const unsigned long wideIntervals[][2] = {
+    {0x01100, 0x0115f}, {0x0231a, 0x0231b}, {0x02329, 0x0232a},
+    {0x023e9, 0x023ec}, {0x023f0, 0x023f0}, {0x023f3, 0x023f3},
+    {0x025fd, 0x025fe}, {0x02614, 0x02615}, {0x02630, 0x02637},
+    {0x02648, 0x02653}, {0x0267f, 0x0267f}, {0x0268a, 0x0268f},
+    {0x02693, 0x02693}, {0x026a1, 0x026a1}, {0x026aa, 0x026ab},
+    {0x026bd, 0x026be}, {0x026c4, 0x026c5}, {0x026ce, 0x026ce},
+    {0x026d4, 0x026d4}, {0x026ea, 0x026ea}, {0x026f2, 0x026f3},
+    {0x026f5, 0x026f5}, {0x026fa, 0x026fa}, {0x026fd, 0x026fd},
+    {0x02705, 0x02705}, {0x0270a, 0x0270b}, {0x02728, 0x02728},
+    {0x0274c, 0x0274c}, {0x0274e, 0x0274e}, {0x02753, 0x02755},
+    {0x02757, 0x02757}, {0x02795, 0x02797}, {0x027b0, 0x027b0},
+    {0x027bf, 0x027bf}, {0x02b1b, 0x02b1c}, {0x02b50, 0x02b50},
+    {0x02b55, 0x02b55}, {0x02e80, 0x02e99}, {0x02e9b, 0x02ef3},
+    {0x02f00, 0x02fd5}, {0x02ff0, 0x03029}, {0x03030, 0x0303e},
+    {0x03041, 0x03096}, {0x0309b, 0x030ff}, {0x03105, 0x0312f},
+    {0x03131, 0x0318e}, {0x03190, 0x031e5}, {0x031ef, 0x0321e},
+    {0x03220, 0x03247}, {0x03250, 0x0a48c}, {0x0a490, 0x0a4c6},
+    {0x0a960, 0x0a97c}, {0x0ac00, 0x0d7a3}, {0x0f900, 0x0faff},
+    {0x0fe10, 0x0fe19}, {0x0fe30, 0x0fe52}, {0x0fe54, 0x0fe66},
+    {0x0fe68, 0x0fe6b}, {0x0ff01, 0x0ff60}, {0x0ffe0, 0x0ffe6},
+    {0x16fe0, 0x16fe3}, {0x17000, 0x187f7}, {0x18800, 0x18cd5},
+    {0x18cff, 0x18d08}, {0x1aff0, 0x1aff3}, {0x1aff5, 0x1affb},
+    {0x1affd, 0x1affe}, {0x1b000, 0x1b122}, {0x1b132, 0x1b132},
+    {0x1b150, 0x1b152}, {0x1b155, 0x1b155}, {0x1b164, 0x1b167},
+    {0x1b170, 0x1b2fb}, {0x1d300, 0x1d356}, {0x1d360, 0x1d376},
+    {0x1f004, 0x1f004}, {0x1f0cf, 0x1f0cf}, {0x1f18e, 0x1f18e},
+    {0x1f191, 0x1f19a}, {0x1f200, 0x1f202}, {0x1f210, 0x1f23b},
+    {0x1f240, 0x1f248}, {0x1f250, 0x1f251}, {0x1f260, 0x1f265},
+    {0x1f300, 0x1f320}, {0x1f32d, 0x1f335}, {0x1f337, 0x1f37c},
+    {0x1f37e, 0x1f393}, {0x1f3a0, 0x1f3ca}, {0x1f3cf, 0x1f3d3},
+    {0x1f3e0, 0x1f3f0}, {0x1f3f4, 0x1f3f4}, {0x1f3f8, 0x1f43e},
+    {0x1f440, 0x1f440}, {0x1f442, 0x1f4fc}, {0x1f4ff, 0x1f53d},
+    {0x1f54b, 0x1f54e}, {0x1f550, 0x1f567}, {0x1f57a, 0x1f57a},
+    {0x1f595, 0x1f596}, {0x1f5a4, 0x1f5a4}, {0x1f5fb, 0x1f64f},
+    {0x1f680, 0x1f6c5}, {0x1f6cc, 0x1f6cc}, {0x1f6d0, 0x1f6d2},
+    {0x1f6d5, 0x1f6d7}, {0x1f6dc, 0x1f6df}, {0x1f6eb, 0x1f6ec},
+    {0x1f6f4, 0x1f6fc}, {0x1f7e0, 0x1f7eb}, {0x1f7f0, 0x1f7f0},
+    {0x1f90c, 0x1f93a}, {0x1f93c, 0x1f945}, {0x1f947, 0x1f9ff},
+    {0x1fa70, 0x1fa7c}, {0x1fa80, 0x1fa89}, {0x1fa8f, 0x1fac6},
+    {0x1face, 0x1fadc}, {0x1fadf, 0x1fae9}, {0x1faf0, 0x1faf8},
+    {0x20000, 0x2fffd}, {0x30000, 0x3fffd}
+};
+
 int
 _DtTermPrimWcCellWidth(wchar_t wc)
 {
-    return((wcwidth(wc) > 1) ? 2 : 1);
+    unsigned long code = (unsigned long) wc;
+    size_t lo = 0, hi = XtNumber(wideIntervals);
+
+    if (code < wideIntervals[0][0] || code > wideIntervals[hi - 1][1])
+        return 1;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+
+        if (code < wideIntervals[mid][0])
+            hi = mid;
+        else if (code > wideIntervals[mid][1])
+            lo = mid + 1;
+        else
+            return 2;
+    }
+    return 1;
 }
 
 /*
@@ -259,7 +328,7 @@ static void
 _countWidth
 (
           wchar_t *wcBuffer, /* buffer of wide characters                     */
-    const signed char *rawWidths, /* their wcwidth()s if known, else NULL     */
+    const signed char *rawWidths, /* their widths if known, else NULL     */
           short    wcLen,    /* number of wide chars in buffer                */
           short    maxWidth, /* maximum width desired                         */
           short   *length,   /* max num of chars with total width <= maxWidth */
@@ -273,41 +342,10 @@ _countWidth
     *width = 0;
     for (pwc = wcBuffer; pwc < wcBuffer + wcLen; pwc++)
     {
-	if (rawWidths)
-	{
-	    charWidth = rawWidths[pwc - wcBuffer];
-	}
-	else if (((unsigned long) *pwc) - 0x20UL < 0x5fUL)
-	{
-	    /* printable ASCII, the common case... */
-	    charWidth = 1;
-	}
-	else
-	{
-	    charWidth = wcwidth(*pwc);
-	}
-        switch (charWidth)
-        {
-          case -1:
-            /* 
-            ** invalid character, (but this should have been handled earlier)
-            */
-	    /* replace the character with a space... */
-	    *pwc = L' ';
-	    /* and set the width to 1... */
-	    charWidth = 1;
-            break;
-          case 0:
-            /* 
-            ** its a null character, but is still has a width for our
-            ** purposes...
-            */
-            charWidth = 1;
-	    break;
-          default:
-	    charWidth = (charWidth > 1) ? 2 : 1;
-            break;
-        }    
+        if (!unicodeScalar((unsigned long) *pwc))
+            *pwc = 0xfffd;
+        charWidth = rawWidths ? rawWidths[pwc - wcBuffer] :
+            _DtTermPrimWcCellWidth(*pwc);
 	if (*width + charWidth > maxWidth)
 	{
 	    break;
@@ -620,7 +658,7 @@ _DtTermPrimBufferInsertWc
 }
 
 /*
-** The same, for a caller that already knows the wcwidth() of each of the
+** The same, for a caller that already knows the width of each of the
 ** characters (rawWidths[i] for newChars[i]), so that they need not be
 ** computed again.
 */
@@ -1086,7 +1124,7 @@ _termBufferValidateLineWc
 	{
 	    fprintf(stderr, "_termBufferValidateLineWc: missing cell\n");
 	}
-        if (wcwidth(*pwc) == -1)
+        if (!unicodeScalar((unsigned long) *pwc))
         {
             fprintf(stderr, "_termBufferValidateLineWc: invalid wide char\n");
 	    /* replace the character with a space... */

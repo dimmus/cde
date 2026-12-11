@@ -4,6 +4,10 @@ noinst_LTLIBRARIES = libTermPrim.la
 
 AM_CPPFLAGS = $(CDE_CPPFLAGS) $(DT_INCDIR)
 
+if DTTERM_XFT
+AM_CPPFLAGS += -DDTTERM_HAVE_XFT $(DTTERM_XFT_CFLAGS)
+endif
+
 libTermPrim_la_SOURCES = TermPrim.c \
         TermPrimAction.c \
         TermPrimBuffer.c \
@@ -23,6 +27,7 @@ libTermPrim_la_SOURCES = TermPrim.c \
         TermPrimRenderLineDraw.c \
         TermPrimRepType.c \
 	TermPrimScroll.c \
+        TermPrimUtf8.h \
         TermPrimSelect.c \
         TermPrimSetPty.c \
         TermPrimSetUtmp.c \
@@ -33,8 +38,4 @@ libTermPrim_la_SOURCES = TermPrim.c \
 
 # JET there may be some more missing here...
 
-if SOLARIS
-libTermPrim_la_SOURCES += TermPrimGetPty-svr4.c
-else
 libTermPrim_la_SOURCES += TermPrimGetPty-pts.c
-endif

@@ -93,7 +93,7 @@ extern char * _DtTermPrimGetMessage( char *filename, int set, int n, char *s );
 #include <errno.h>
 #include <fcntl.h>
 #include <time.h>
-#include <langinfo.h>
+#include <limits.h>
 
 /* pty output processing (see readPty())... */
 #define	READ_BUFFER_SIZE	(64 * 1024)
@@ -321,6 +321,16 @@ static XtResource resources[] =
 	sizeof(XmFontList),
 	XtOffsetOf( struct _DtTermPrimitiveRec, term.fontList),
 	XmRImmediate, (XtPointer) NULL
+    },
+    {
+	DtNfaceName, DtCFaceName, XtRString, sizeof(String),
+	XtOffsetOf(struct _DtTermPrimitiveRec, term.faceName),
+	XtRString, (XtPointer) ""
+    },
+    {
+	DtNfaceSize, DtCFaceSize, XtRInt, sizeof(int),
+	XtOffsetOf(struct _DtTermPrimitiveRec, term.faceSize),
+	XtRImmediate, (XtPointer) 12
     },
     {
 	XmNhighlightThickness, XmCHighlightThickness, XmRHorizontalDimension,
@@ -1063,6 +1073,12 @@ CreateLazyBoldFont
     return(termFont);
 }
 
+static int
+ClampFaceSize(int size)
+{
+    return MAX(4, MIN(size, 72));
+}
+
 static void
 AdjustWindowUnits
 (
@@ -1070,6 +1086,14 @@ AdjustWindowUnits
 )
 {
     DtTermPrimitiveWidget tw = (DtTermPrimitiveWidget) w;
+
+    if (_DtTermPrimXftGetMetrics(w, &tw->term.widthInc, &tw->term.heightInc,
+	    &tw->term.ascent)) {
+	tw->term.tpd->cellWidth = tw->term.widthInc;
+	tw->term.tpd->cellHeight = tw->term.heightInc;
+	tw->term.tpd->ascent = tw->term.ascent;
+	return;
+    }
 
     /* let's adjust the units by the base font size... */
     if (tw->term.fontSet) {
@@ -1373,10 +1397,26 @@ Initialize(Widget ref_w, Widget w, Arg *args, Cardinal *num_args)
     /* force unit type to pixels... */
     tw->primitive.unit_type = XmPIXELS;
 
-    /* we have a fontlist.  Get a fontset from it if we can, else get a
-     * fontstruct and make a fontset if we can...
+    /* The terminal grid and PTY always use Unicode and UTF-8, even in
+     * an embedding application's non-UTF-8 locale. Keep these fields
+     * for the existing private widget interfaces. */
+    tpd->mbCurMax = 4;
+    tpd->mbPartialCharLen = 0;
+    tpd->isUtf8 = True;
+
+    /* The usual Latin-1 default lacks box drawing and Braille. Use the
+     * Unicode 6x13 core font when available, without overriding userFont.
+     * A single core font keeps glyph metrics consistent across the grid.
      */
-    /* get the text default fontlist if we don't have one... */
+    if (!tw->term.fontList && tpd->isUtf8) {
+	tpd->utf8DefaultFont = XLoadQueryFont(XtDisplay(w),
+		"-misc-fixed-medium-r-semicondensed--13-120-75-75-c-60-iso10646-1");
+	if (tpd->utf8DefaultFont) {
+	    tpd->utf8DefaultFontList = XmFontListCreate(tpd->utf8DefaultFont,
+		    XmFONTLIST_DEFAULT_TAG);
+	    tw->term.fontList = tpd->utf8DefaultFontList;
+	}
+    }
     if (!tw->term.fontList) {
 	tw->term.fontList = XmeGetDefaultRenderTable(w, XmTEXT_FONTLIST);
     }
@@ -1398,9 +1438,10 @@ Initialize(Widget ref_w, Widget w, Arg *args, Cardinal *num_args)
     tpd->defaultTermFont = tpd->termFont;
     tpd->defaultBoldTermFont = tpd->boldTermFont;
 
-    /* look through our XFontSet or XFontStruct and adjust our
-     * width and height increments...
-     */
+    /* Pick a scalable face, if requested and supported, before sizing cells. */
+    tw->term.faceName = XtNewString(tw->term.faceName ? tw->term.faceName : "");
+    tw->term.faceSize = ClampFaceSize(tw->term.faceSize);
+    (void) _DtTermPrimXftSetFont(w);
     (void) AdjustWindowUnits(w);
 
     /* initialize the base width/height... */
@@ -1430,18 +1471,6 @@ Initialize(Widget ref_w, Widget w, Arg *args, Cardinal *num_args)
     tpd->windowMapped = False ;
     time( &tpd->creationTime) ;         
     if (tw->term.pointerBlank) tpd->pointerFirst = True ;
-
-    /* multi-byte specific fields...
-     */
-    tpd->mbCurMax = MB_CUR_MAX;
-    /* use a debug flag to force ourselves into multi-byte
-     * mode for single byte locales...
-     */
-    DebugF('m', 1, tpd->mbCurMax = MB_LEN_MAX);
-    tpd->mbPartialCharLen = 0;	/* no pending partial multi-byte char */
-    /* UTF-8 output is decoded inline rather than through mblen()... */
-    tpd->isUtf8 = (tpd->mbCurMax > 1) &&
-	    !strcmp(nl_langinfo(CODESET), "UTF-8");
 
     /* check results of type converters... */
     shadowTypeID = XmRepTypeGetId(XmRShadowType);
@@ -1644,8 +1673,9 @@ InitOrResizeTermBuffer(Widget w)
     int				  historyLinesNeeded;
     int				  i1;
     Boolean                       resizeTermBuffer;
-    Boolean			  updateWindowSize = False;
+    Boolean			  updateWindowSize = tpd->fontMetricsChanged;
 
+    tpd->fontMetricsChanged = False;
     /* set rows and columns... */
     newColumns = MAX(1, ((int)(tw->core.width - (2 * (tw->primitive.shadow_thickness +
 	    tw->primitive.highlight_thickness + tw->term.marginWidth)))) /
@@ -1656,9 +1686,12 @@ InitOrResizeTermBuffer(Widget w)
 
     if ((newColumns == tw->term.columns) && (newRows == tw->term.rows) &&
 	    tpd->termBuffer) {
-	/* we already have a buffer and the size didn't change so,
-	 * no change...
-	 */
+	/* The grid can have the same rows/columns but a new pixel size. */
+	if (updateWindowSize && tw->term.pty >= 0)
+	    (void) _DtTermPrimPtySetWindowSize(tw->term.pty,
+		newColumns * tw->term.widthInc + tw->term.baseWidth,
+		newRows * tw->term.heightInc + tw->term.baseHeight,
+		newRows, newColumns);
 	return;
     }
 
@@ -2039,7 +2072,7 @@ Redisplay(Widget w, XEvent *event, Region region)
      * a few things, so let's force a resize...
      */
     if (XtIsRealized(w)) {
-	if (!tw->term.tpd->termBuffer) {
+	if (!tw->term.tpd->termBuffer || tw->term.tpd->fontMetricsChanged) {
 	    InitOrResizeTermBuffer(w);
 	}
 
@@ -2370,6 +2403,52 @@ SetValues(Widget cur_w, Widget ref_w, Widget w, ArgList args,
 	/* Our bold font has been changed... */
 	tw->term.tpd->boldTermFont = CreateRenderFont(w, tw->term.boldFontList,
 		(XFontSet *) 0, (XFontStruct **) 0);
+    }
+
+    tw->term.faceSize = ClampFaceSize(tw->term.faceSize);
+    if (strcmp(cur_tw->term.faceName,
+		tw->term.faceName ? tw->term.faceName : "") != 0 ||
+	    cur_tw->term.faceSize != tw->term.faceSize) {
+	DtTermPrimData tpd = tw->term.tpd;
+	String face = XtNewString(tw->term.faceName ? tw->term.faceName : "");
+	Boolean wasCursorOn = False;
+
+#ifdef DTTERM_HAVE_XFT
+	/* Do this before changing cell metrics, while deferred copies/text
+	 * and the XOR cursor still refer to the old grid. */
+	if (XtIsRealized(w) && tpd->termBuffer &&
+		(tpd->xft || *face)) {
+	    wasCursorOn = (tpd->cursorState != CURSORoff);
+	    (void) _DtTermPrimScrollComplete(w, True);
+	    (void) _DtTermPrimCursorOff(w);
+	}
+#endif
+	tw->term.faceName = face;
+	if (_DtTermPrimXftSetFont(w)) {
+	    (void) AdjustWindowUnits(w);
+	    if ((tw->term.widthInc != cur_tw->term.widthInc) ||
+		    (tw->term.heightInc != cur_tw->term.heightInc)) {
+		/* Let Xt negotiate geometry after the DtTerm subclass has
+		 * updated the line drawing font to the same cell metrics. */
+		tw->core.width = MIN((Dimension) -1,
+			tw->term.columns * tw->term.widthInc + tw->term.baseWidth);
+		tw->core.height = MIN((Dimension) -1,
+			tw->term.rows * tw->term.heightInc + tw->term.baseHeight);
+		tpd->fontMetricsChanged = True;
+	    }
+	    if (XtIsRealized(w)) {
+		(void) XmImVaSetValues(w, XmNlineSpace, tw->term.heightInc, NULL);
+		tpd->IMCursorRow = -1;
+		tpd->IMCursorColumn = -1;
+	    }
+	    flag = True;
+	} else if (wasCursorOn) {
+	    (void) _DtTermPrimCursorOn(w);
+	}
+	XtFree(cur_tw->term.faceName);
+    } else {
+	/* Xt can have replaced the pointer with a caller-owned duplicate. */
+	tw->term.faceName = cur_tw->term.faceName;
     }
 
     if (cur_tw->term.charCursorStyle != tw->term.charCursorStyle) {
@@ -2892,6 +2971,12 @@ Destroy(Widget w)
 	    tw->term.tpd->cursorGC.gc = (GC) 0;
 	}
 
+	/* release the font resources we loaded, not resource-supplied fonts... */
+	if (tw->term.tpd->utf8DefaultFontList)
+	    XmFontListFree(tw->term.tpd->utf8DefaultFontList);
+	if (tw->term.tpd->utf8DefaultFont)
+	    (void) XFreeFont(XtDisplay(w), tw->term.tpd->utf8DefaultFont);
+
 	/* free up our buffers... */
 	if (tw->term.tpd->historyBuffer) {
 	    _DtTermPrimBufferFreeBuffer(tw->term.tpd->historyBuffer);
@@ -2949,6 +3034,7 @@ Destroy(Widget w)
         if (tw->term.tpd->capsLockKeyCodes)
                  (void) XtFree((char *)tw->term.tpd->capsLockKeyCodes) ;
 
+        (void) _DtTermPrimXftDestroy(w);
         (void) _DtTermPrimDestroyFont(w,tw->term.tpd->boldTermFont) ;
         (void) _DtTermPrimDestroyFont(w,tw->term.tpd->termFont) ;
 
@@ -2964,6 +3050,7 @@ Destroy(Widget w)
 	tw->term.tpd = (DtTermPrimData) 0;
 
     }
+    XtFree(tw->term.faceName);
 }
 
 /* _DtTermPrimActionEnter...
@@ -3313,10 +3400,19 @@ readPty(XtPointer client_data, int *source, XtInputId *id)
 		}
 		if ((errno == EAGAIN) || (errno == EWOULDBLOCK)) {
 		    drained = True;
+		} else if (errno == EIO && tpd->mbPartialCharLen) {
+		    static unsigned char replacement[] = {0xef, 0xbf, 0xbd};
+		    tpd->mbPartialCharLen = 0;
+		    (void) processOutput(tw, replacement, sizeof(replacement), NULL);
 		}
 		break;
 	    }
 	    if (len == 0) {
+		if (tpd->mbPartialCharLen) {
+		    static unsigned char replacement[] = {0xef, 0xbf, 0xbd};
+		    tpd->mbPartialCharLen = 0;
+		    (void) processOutput(tw, replacement, sizeof(replacement), NULL);
+		}
 		break;
 	    }
 	    if (isDebugFSet('i', 1)) {
@@ -3553,15 +3649,29 @@ _DtTermPrimActionKeyInput(Widget w, XEvent *event, String *params,
 	}
     }
 
-    /* I've pulled the following from hpterm2.0's input.c.  I don't
-     * understand any of it, and we need to get some documentation on
-     * it.
-     */
+    /* Use Motif's active input context, but request UTF-8 commits.
+     * Without an input method XLookupString returns Latin-1, not UTF-8. */
+    {
+	XIC ic = XmImGetXIC(w, XmINHERIT_POLICY, NULL, 0);
 
-    nbytes = XmImMbLookupString(w, keyEvent, (char *) string, sizeof(string),
-	    &keysym, &status);
-    if (XBufferOverflow == status) {
-	nbytes = 0;
+	if (ic) {
+	    nbytes = Xutf8LookupString(ic, keyEvent, (char *)string,
+			    sizeof(string), &keysym, &status);
+	    if (status != XLookupChars && status != XLookupBoth)
+		nbytes = 0;
+	} else {
+	    unsigned char latin[BUFSIZ / 2];
+	    int count = XLookupString(keyEvent, (char *)latin, sizeof(latin),
+			    &keysym, NULL);
+
+	    nbytes = 0;
+	    for (i = 0; i < count; i++)
+		nbytes += _DtTermUtf8Encode((wchar_t)latin[i],
+			(char *)string + nbytes);
+	    if (!nbytes && (keysym & 0xff000000UL) == 0x01000000UL)
+		nbytes = _DtTermUtf8Encode((wchar_t)(keysym & 0xffffffUL),
+			(char *)string);
+	}
     }
 
 #ifdef	XOR_CAPS_LOCK
@@ -4327,8 +4437,8 @@ PreeditDraw(
     DtTermPrimitiveWidget tw = (DtTermPrimitiveWidget) client_data;
     DtTermInsertCharMode savmode;
     unsigned char *mb;
-    wchar_t *wcs;
-    size_t len;
+    wchar_t wc;
+    size_t len = 0, i, count, cells = 0;
 
     /* are we under preedit? */
     if (!PreUnder(tw))
@@ -4354,19 +4464,36 @@ PreeditDraw(
     ** preedit buffer that we must render.
     */
 
-    /* get preedit string */
+    /* Convert XIM preedit text at the locale boundary, before inserting
+     * it into the UTF-8 terminal. XIM's length is a character count. */
+    count = call_data->text->length;
+    mb = (unsigned char *)XtMalloc(count * 4 + 1);
     if (call_data->text->encoding_is_wchar) {
+	const wchar_t *src = call_data->text->string.wide_char;
 
-	/* preedit buffer is wchar, we must convert */
-	wcs = call_data->text->string.wide_char;
-	len = wcslen(wcs) * sizeof(wchar_t);
-	mb = (unsigned char *)XtMalloc(len);
-	
-	/* check for invalid string */
-	if (wcstombs((char *)mb, wcs, len) == -1)
-	    return;
-    } else
-	mb = (unsigned char *)call_data->text->string.multi_byte;
+	for (i = 0; src && i < count; ++i) {
+	    len += _DtTermUtf8Encode(src[i], (char *)mb + len);
+	    cells += _DtTermPrimWcCellWidth(src[i]);
+	}
+    } else {
+	const char *src = call_data->text->string.multi_byte;
+	mbstate_t state = {0};
+
+	for (i = 0; src && *src && i < count; ++i) {
+	    size_t n = mbrtowc(&wc, src, MB_CUR_MAX, &state);
+
+	    if (n == (size_t)-1 || n == (size_t)-2) {
+		wc = 0xfffd;
+		n = 1;
+		memset(&state, 0, sizeof(state));
+	    }
+	    if (!n)
+		break;
+	    len += _DtTermUtf8Encode(wc, (char *)mb + len);
+	    cells += _DtTermPrimWcCellWidth(wc);
+	    src += n;
+	}
+    }
 
 
     /*
@@ -4383,9 +4510,9 @@ PreeditDraw(
     /* render buffer */
     savmode = tw->term.tpd->insertCharMode;
     tw->term.tpd->insertCharMode = DtTERM_INSERT_CHAR_ON;
-    len = strlen((char *)mb);
-    _DtTermPrimInsertText((Widget)tw, mb, len);
-    PreLen(tw) = len;
+    _DtTermPrimInsertText((Widget)tw, mb, (int)len);
+    XtFree((char *)mb);
+    PreLen(tw) = MIN(cells, (size_t)SHRT_MAX);
     tw->term.tpd->insertCharMode = savmode;
 
     /* check highlight */

@@ -15,10 +15,6 @@ dtspcd_CFLAGS = $(CDE_CFLAGS) -DCDE_CONFIGURATION_TOP=\"$(CDE_CONFIGURATION_TOP)
 
 dtspcd_LDADD = $(LIBSVC) $(LIBTT)
 
-if SOLARIS
-dtspcd_LDADD += -lgen
-endif
-
 cfgdir = $(CDE_INSTALLATION_TOP)/config
 dist_cfg_DATA = dtspcdenv
 

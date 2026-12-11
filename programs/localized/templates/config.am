@@ -7,10 +7,6 @@ LOC_BUILT = sys.resources sys.session sys.font sys.dtwmrc	\
 	display.home.session display.current.session 0100.session \
 	0120.session 0140.session 0160.session
 
-if SOLARIS
-LOC_BUILT += Xresources.ow
-endif
-
 CLEANFILES = $(LOC_BUILT) $(LOC_BUILT:=.tmp)
 noinst_DATA = $(LOC_BUILT)
 
@@ -61,11 +57,6 @@ sys.dtwmrc: $(TOP)/dtwm/sys.dtwmrc sys.dtwmrc.tmsg
 
 Xresources: $(TOP)/dtlogin/config/Xresources Xresources.tmsg
 	$(MERGE) -lang $(LANG) $(srcdir)/$@.tmsg < $< > $@.tmp && mv -f $@.tmp $@
-
-if SOLARIS
-Xresources.ow: $(TOP)/dtlogin/config/Xresources.ow Xresources.ow.tmsg
-	$(MERGE) -lang $(LANG) $(srcdir)/$@.tmsg < $< > $@.tmp && mv -f $@.tmp $@
-endif
 
 dtfile.config: $(TOP)/dtfile/dtfile.config dtfile.config.tmsg
 	$(MERGE) -lang $(LANG) $(srcdir)/$@.tmsg < $< > $@.tmp && mv -f $@.tmp $@

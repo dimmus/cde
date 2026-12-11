@@ -217,6 +217,12 @@ changes were corrected on the way (see `git log`).
 
 ## Building
 
+The maintained targets are modern Linux, FreeBSD, OpenBSD and NetBSD.
+The build requires a GNU C11 / GNU C++17-capable compiler. Current CI
+runs on Arch Linux; the BSD targets are retained but are not covered
+by that CI. Historical commercial UNIX implementations are no longer
+maintained; existing desktop protocols and file formats remain supported.
+
 ### Arch Linux
 
 ```sh

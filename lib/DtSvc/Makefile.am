@@ -27,10 +27,6 @@ libDtSvc_la_CPPFLAGS = $(CDE_CPPFLAGS) $(KEEP_ASSERTS) -I$(srcdir)/include -DMUL
        -DCDE_CONFIGURATION_TOP=\"$(CDE_CONFIGURATION_TOP)\" \
        -DCDE_LOGFILES_TOP=\"$(CDE_LOGFILES_TOP)\"
 
-if SOLARIS
-libDtSvc_la_CPPFLAGS += -DNO_REGCOMP
-endif
-
 # OSVERSION hackery. This database works by comparing a number
 # computed with the OS major/minor versions to determine appropriate
 # entries in the Xlocale DB.  These are currently hardcoded per OS in
@@ -53,10 +49,6 @@ endif
 
 if NETBSD
 libDtSvc_la_CPPFLAGS += -DOSMAJORVERSION=8 -DOSMINORVERSION=0
-endif
-
-if SOLARIS
-libDtSvc_la_CPPFLAGS += -DOSMAJORVERSION=5 -DOSMINORVERSION=10
 endif
 
 

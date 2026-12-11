@@ -38,11 +38,6 @@
 #include <fcntl.h>
 #include <termios.h>
 
-#if defined (USE_SETCSMAP)
-#include <langinfo.h>
-#include <sys/param.h>
-#endif   /* (USE_SETCSMAP) */
-
 #ifdef	USE_SRIOCSREDIR
 #include <sys/strredir.h>
 #include <sys/stat.h>
@@ -58,17 +53,6 @@
 #if defined(__linux__) || defined(CSRG_BASED)
 #include <sys/ioctl.h>
 #endif /* LINUX */
-
-#ifdef	USE_STREAMS
-#include <sys/types.h>
-#include <stropts.h>
-#include <sys/conf.h>
-#endif	/* USE_STREAMS */
-
-#if defined (USE_CSWIDTH)
-#include <sys/ioctl.h>
-#include <sys/eucioctl.h>
-#endif   /* (USE_CSWIDTH) */
 
 #include <sys/wait.h>
 #include <ctype.h>
@@ -238,87 +222,6 @@ parseTtyModes
     /* return(modeCount); */
 }
 
-#if defined (USE_CSWIDTH)
-#define FIND_NUMBER(x, cp) \
-{ \
-    x = 0; \
-    while (*cp && isdigit(*cp)) \
-    { \
-        x *= 10; \
-	x += (*cp - '0'); \
-	cp++; \
-    } \
-}
-
-/*
-** parse the cswidth string
-** it should be in the form: X1[[:Y1][,X2[:Y2][,X3[:Y3]]]]
-*/
-static void
-parseCSWidth
-(
-    char *cp,
-    eucioc_t *wp
-)
-{
-    int x;
-    int i;
-    
-    /*
-    ** set all cs widths to 0
-    */
-    wp->eucw[1] = wp->eucw[2] = wp->eucw[3] = 0;
-    wp->scrw[1] = wp->scrw[2] = wp->scrw[3] = 0;
-    if (!cp)
-    {
-	return;
-    }
-
-    DebugF('p', 4, fprintf(stderr,
-	    ">>parseCSWidth(): csWidthString %s\n", cp));
-
-    for (i = 1; i <= 3; i++)
-    {
-	/*
-	** read Xn
-	*/
-	FIND_NUMBER(x, cp);
-	wp->eucw[i] = x;
-	if (!*cp)
-	{
-	    wp->scrw[i] = wp->eucw[i];
-	    return;
-	}
-
-	/*
-	** Yn might exist
-	*/
-	if (*cp == ':')
-	{
-	    cp++;
-	    FIND_NUMBER(x, cp);
-	    wp->scrw[i] = x;
-	    if (!*cp)
-	    {
-		return;
-	    }
-	}
-	else
-	{
-	    wp->scrw[i] = wp->eucw[i];
-	}
-	cp++;
-    }
-    DebugF('p', 4, fprintf(stderr,"parseCSWidth():"));
-    DebugF('p', 4, fprintf(stderr,
-	    "    eucw[1] : %d, scrw[1] : %d\n", wp->eucw[1], wp->scrw[1]));
-    DebugF('p', 4, fprintf(stderr,
-	    "    eucw[2] : %d, scrw[2] : %d\n", wp->eucw[2], wp->scrw[2]));
-    DebugF('p', 4, fprintf(stderr,
-	    "    eucw[3] : %d, scrw[3] : %d\n", wp->eucw[3], wp->scrw[3]));
-}
-#endif   /* (USE_CSWIDTH) */
-
 void _DtTermPrimPtySendBreak(int pty, int msec)
 {
 #if	defined(USE_TIOCBREAK)
@@ -347,22 +250,11 @@ void _DtTermPrimPtySetWindowSize(int pty, short pixelWidth, short pixelHeight,
 static struct termios refTio;
 static int refValid = 0;
 
-#if defined (USE_CSWIDTH)
-/*
-** default width settings for ldterm
-*/
-static eucioc_t refWp;
-#endif   /* (USE_CSWIDTH) */
-
 void
 _DtTermPrimPtyGetDefaultModes(void)
 {
     int tty = -1;
     int refTty = -1;
-
-#if defined (USE_CSWIDTH)
-    struct strioctl i_str;
-#endif   /* (USE_CSWIDTH) */
 
     _DtTermProcessLock();
     if (!refValid) {
@@ -388,21 +280,6 @@ _DtTermPrimPtyGetDefaultModes(void)
 	    }
 	}
 
-#if defined (USE_CSWIDTH)
-	if (refValid && (MB_CUR_MAX > 1))
-	{
-	    /*
-	    ** we are in a wide character locale, get the current
-	    ** width settings...
-	    */
-	    i_str.ic_cmd    = EUC_WGET;
-	    i_str.ic_timout = 0;
-	    i_str.ic_len    = sizeof(struct eucioc);
-	    i_str.ic_dp     = (char *)&refWp;
-	    (void)ioctl(refTty, I_STR, &i_str);
-	}
-#endif   /* (USE_CSWIDTH) */
-
 	/* all done...
 	 */
 	/* close off the "/dev/tty" fd... */
@@ -423,35 +300,8 @@ _DtTermPrimPtyInit
 {
     struct termios tio;
 
-#if defined (USE_CSWIDTH)
-    struct strioctl i_str;
-    eucioc_t        wp;
-#endif   /* (USE_CSWIDTH) */
-
-#if defined (USE_SETCSMAP)
-    /*
-    ** set thing up so we can use setcsmap()
-    ** for the time being, this is IBM specific
-    */
-    char path[MAXPATHLEN];
-    int  oldStdin = -1;
-#endif   /* (USE_SETCSMAP) */
-
-#ifdef	NOTDEF
-#ifdef	USE_STREAMS
-    if (ioctl(pty, I_PUSH, "ptem") < 0) {
-	(void) perror("I_PUSH ptem");
-    }
-
-    if (ioctl(pty, I_PUSH, "ldterm") < 0) {
-	(void) perror("I_PUSH ldterm");
-    }
-
-    if (ioctl(pty, I_PUSH, "ttcompat") < 0) {
-	(void) perror("I_PUSH ttcompat");
-    }
-#endif	/* USE_STREAMS */
-#endif	/* NOTDEF */
+    /* Retained for callers of the old csWidth interface. */
+    (void) csWidthString;
 
     if (refValid) {
 	/* we will start from the reference tty...
@@ -461,12 +311,6 @@ _DtTermPrimPtyInit
 		">>_DtTermPrimPtyInit() using refTio\n"));
 	tio = refTio;
 
-#if defined (USE_CSWIDTH)
-	/*
-	** use the cs width information from the reference...
-	*/
-	wp  = refWp;
-#endif   /* (USE_CSWIDTH) */
 	
 	/* DKS: are there any other terminal states we need to get?... */
     } else {
@@ -491,23 +335,19 @@ _DtTermPrimPtyInit
 #ifdef VSWITCH
 	tio.c_cc[VSWITCH] = '@' & 0x3f;   /* '^@'         */
 #endif  /* VSWITCH */
-
-#if defined (USE_CSWIDTH)
-	/*
-	** get the cs width information from the resource
-	*/
-	parseCSWidth(csWidthString, &wp);
-#endif   /* (USE_CSWIDTH) */
-
     }
 
     /* now, let's clean up certain flags... */
-    /* input: nl->nl, don't ignore cr, cr->nl
+    /* input: nl->nl, don't ignore cr, cr->nl, preserve all eight bits
      *        turn on IXOFF pacing so that we can do paste without
      *        overflowing the buffer...
      */
-    tio.c_iflag &= ~(INLCR | IGNCR);
+    tio.c_iflag &= ~(INLCR | IGNCR | ISTRIP);
     tio.c_iflag |=   ICRNL | IXOFF;
+#ifdef IUTF8
+    /* Let the canonical line discipline erase whole UTF-8 characters. */
+    tio.c_iflag |= IUTF8;
+#endif
 
     /* output: cr->cr, nl is not return, no delays, nl->cr/nl
      */
@@ -587,54 +427,6 @@ _DtTermPrimPtyInit
     _DtTermProcessUnlock();
     
     (void) tcsetattr(pty, TCSADRAIN, &tio);
-
-#if defined (USE_CSWIDTH)
-    if (MB_CUR_MAX > 1)
-    {
-	/*
-	** we are in a wide character locale, set the cs
-	** width settings...
-	*/
-	i_str.ic_cmd    = EUC_WSET;
-	i_str.ic_timout = 0;
-	i_str.ic_len    = sizeof(struct eucioc);
-	i_str.ic_dp     = (char *)&wp;
-	(void)ioctl(pty, I_STR, &i_str);
-    }
-#endif   /* (USE_CSWIDTH) */
-
-#if defined (USE_SETCSMAP)
-    /*
-    ** NOTE:
-    **     Setcsmap() only operates on STDIN, so we have to do some
-    **     munging around to map the pty to STDIN in order to get
-    **     the desired result.  This may seem wasteful, but it 
-    **     makes it easier to encapsulate the OS dependencies in
-    **     this function.
-    */
-    if (pty != 0)
-    {
-	oldStdin = fcntl(0, F_DUPFD, 1);
-	(void) close(0);
-	(void) dup(pty);
-    }
-
-    sprintf(path, "%s%s", CSMAP_DIR, nl_langinfo(CODESET));
-    if(access(path, E_ACC|R_ACC) == 0)
-    {
-	setcsmap(path);
-    }
-	
-    if (pty != 0)
-    {
-	(void) close(0);
-	if (oldStdin >= 0)
-	{
-	    (void) dup(oldStdin);
-	    (void) close(oldStdin);
-	}
-    }
-#endif   /* (USE_SETCSMAP) */
 }
 
 

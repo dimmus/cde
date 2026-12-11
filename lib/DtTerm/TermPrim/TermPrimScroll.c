@@ -30,6 +30,7 @@
 #include "TermHeader.h"
 #include "TermPrimDebug.h"
 #include "TermPrimP.h"
+#include "TermPrimSelectP.h"
 #include "TermPrimI.h"
 #include "TermPrimData.h"
 #include "TermPrimBuffer.h"
@@ -890,6 +891,84 @@ _DtTermPrimScrollTextTo(Widget w, int topRow)
 
     (void) _DtTermPrimScrollText(w, topRow - tpd->topRow);
     return;
+}
+
+void
+_DtTermPrimClearScrollback(Widget w)
+{
+    DtTermPrimitiveWidget tw = (DtTermPrimitiveWidget) w;
+    struct termData *tpd = tw->term.tpd;
+    TermSelectInfo selection = tpd->selectInfo;
+    int historyRows = tpd->lastUsedHistoryRow;
+    XmTextPosition firstRetained;
+    Boolean dropSelection;
+    Boolean repaint;
+    Boolean restoreCursor = False;
+    int row;
+
+    if (!tpd->useHistoryBuffer || historyRows <= 0) {
+	return;
+    }
+
+    firstRetained = (XmTextPosition) historyRows *
+	    (selection->columns + 1);
+    dropSelection = selection->ownPrimary && selection->begin < firstRetained;
+    repaint = XtIsRealized(w) && (tpd->topRow < 0 || dropSelection);
+
+    if (repaint) {
+	/* Finish drawing with the old mapping before repainting the live view. */
+	restoreCursor = tpd->cursorState != CURSORoff;
+	(void) _DtTermPrimCursorOff(w);
+	(void) _DtTermPrimScrollComplete(w, True);
+	(void) waitOnCopyArea(w);
+    }
+
+    /* Keep a live-screen PRIMARY selection, rebased to the new origin.
+     * Release selections that reach into erased rows, not CLIPBOARD. */
+    if (dropSelection) {
+	(void) _DtTermPrimSelectDisown(w);
+	selection->anchor = -1;
+	selection->origBegin = 1;
+	selection->origEnd = 0;
+	selection->cancel = True;
+	selection->extending = False;
+	if (selection->selectID) {
+	    (void) XtRemoveTimeOut(selection->selectID);
+	    selection->selectID = 0;
+	}
+    } else {
+	selection->anchor = MAX(-1, selection->anchor - firstRetained);
+	selection->origBegin = MAX(0, selection->origBegin - firstRetained);
+	selection->origEnd = MAX(0, selection->origEnd - firstRetained);
+    }
+    if (selection->ownPrimary) {
+	selection->begin -= firstRetained;
+	selection->end -= firstRetained;
+    } else {
+	selection->begin = selection->end = 0;
+	(void) _DtTermPrimBufferSetSelectLines(tpd->termBuffer, 1, 0, 0, 0);
+    }
+
+    /* Empty the old rows as well as resetting the count: new history can
+     * reuse these lines via insertion rather than a whole-line swap. */
+    for (row = 0; row < historyRows; row++) {
+	(void) _DtTermPrimBufferSetInSelectionFlag(tpd->historyBuffer, row, NULL);
+	(void) _DtTermPrimBufferClearLine(tpd->historyBuffer, row, 0);
+	(void) _DtTermPrimBufferSetLineWrapFlag(tpd->historyBuffer, row, False);
+    }
+    tpd->lastUsedHistoryRow = 0;
+    if (tpd->topRow < 0)
+	tpd->topRow = 0;
+
+    if (repaint) {
+	(void) _DtTermPrimRefreshText(w, 0, 0, tw->term.columns - 1,
+		tw->term.rows - 1);
+    }
+    if (restoreCursor) {
+	(void) _DtTermPrimCursorOn(w);
+    } else {
+	(void) _DtTermPrimCursorUpdate(w);
+    }
 }
 
 void

@@ -15,8 +15,4 @@ if LINUX
 ttsession_LDADD += $(TIRPCLIB)
 endif
 
-if SOLARIS
-ttsession_LDADD += -lintl -lsocket -lnsl
-endif
-
 ttsession_SOURCES = mp_server.C

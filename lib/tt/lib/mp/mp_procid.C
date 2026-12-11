@@ -45,10 +45,6 @@
 #include "util/tt_global_env.h"
 #include <arpa/inet.h>
 
-#if defined(sgi)
-#include <CC/libc.h>
-#endif
-
 
 _Tt_procid::
 _Tt_procid()

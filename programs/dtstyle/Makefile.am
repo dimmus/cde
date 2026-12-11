@@ -31,16 +31,12 @@ dtstyle_SOURCES = Main.c MainWin.c Font.c FontXft.c Audio.c Startup.c Mouse.c	\
 		  ColorMain.c ColorPalette.c ColorFile.c ColorEdit.c	\
 		  Resource.c Protocol.c Dtwm.c Help.c HelpCB.c		\
 		  I18nMain.c I18nEnv.c I18nUtil.c TrueColor.c Audio.h ColorMain.h	\
-		  Help.h Keyboard.h OWsync.h Screen.h Backdrop.h	\
+		  Help.h Keyboard.h Screen.h Backdrop.h	\
 		  ColorPalette.h I18nEnv.h Main.h Protocol.h		\
 		  Startup.h ColorEdit.h Dtwm.h I18nMain.h MainWin.h	\
 		  Resource.h ColorFile.h Font.h FontXft.h I18nUtil.h Mouse.h	\
 		  TrueColor.h						\
 		  SaveRestore.h
-
-if SOLARIS
-dtstyle_SOURCES += OWsync.c
-endif
 
 LOCAL_CPP_DEFINES = -DCDE_INSTALLATION_TOP=$(CDE_INSTALLATION_TOP) \
 	-DCDE_DATA_TOP=$(CDE_DATA_TOP)

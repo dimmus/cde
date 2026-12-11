@@ -22,6 +22,9 @@ user cmd</manvolnum></refmeta><refnamediv><refname><command>dtterm</command></re
 <arg choice="opt">-C</arg>
 <arg choice="opt">-display <replaceable>display_name</replaceable></arg>
 <arg choice="opt">-e <replaceable>program_argument ...</replaceable></arg>
+<arg choice="opt">-fa <replaceable>face</replaceable></arg>
+<arg choice="opt">-fs <replaceable>points</replaceable></arg>
+<arg choice="opt">-theme <replaceable>name</replaceable></arg>
 <arg choice="opt">-fb <replaceable>fontset</replaceable></arg>
 <arg choice="opt">-fg <replaceable>foreground_color</replaceable></arg>
 <arg choice="opt">-fn <replaceable>fontset</replaceable></arg>
@@ -60,7 +63,11 @@ user cmd</manvolnum></refmeta><refnamediv><refname><command>dtterm</command></re
 <title>DESCRIPTION</title><![ %CDE.C.CDE; [<para>The <command>dtterm</command>
 utility provides runtime support of legacy applications written for terminals
 conforming to <literal>ANSI X3.64-1979</literal> and <literal>ISO 6429:1992(E)</literal>, such as the DEC VT220.</para>]]><![ %CDE.C.XO; [<para>The <command>dtterm</command> utility provides runtime support of applications written
-for terminals conforming to the &str-Z5; and the &str-Z6;.</para>]]></refsect1><refsect1>
+for terminals conforming to the &str-Z5; and the &str-Z6;.</para>]]>
+<para>Terminal text is always UTF-8, including when the desktop locale is
+not UTF-8. The shell inherits its environment; local and remote applications
+must send UTF-8 text. Legacy code-page switching is not supported. ASCII
+and DEC line drawing continue to work.</para></refsect1><refsect1>
 <title>OPTIONS</title><![ %CDE.C.XO; [<para>The <command>dtterm</command>
 utility does not support the &str-Zu; because it uses the X Window System
 convention of full-word options.</para>]]>
@@ -149,6 +156,29 @@ argument specifies the X11 display to which <command>dtterm</command> connects.
 started. It must be the last option on the command line. The <symbol role="variable">program_argument</symbol> arguments specify the program and any command-line arguments to
 be invoked by <command>dtterm</command>.</para>
 </listitem>
+</varlistentry>
+<varlistentry><term><literal>-fa</literal> <replaceable>face</replaceable></term>
+<listitem><para>Use a scalable monospace font by Fontconfig name, for example
+<literal>DejaVu Sans Mono</literal>. The equivalent X resource is
+<literal>faceName</literal>. An empty name selects bitmap fonts; bitmap fonts
+are also used when Xft is unavailable. Change this setting for the current
+window with Options &gt; Scalable Font or Options &gt; Use Bitmap Font.</para></listitem>
+</varlistentry>
+<varlistentry><term><literal>-fs</literal> <replaceable>points</replaceable></term>
+<listitem><para>Set the scalable font size from 4 to 72 points (default 12).
+The equivalent X resource is <literal>faceSize</literal>.</para></listitem>
+</varlistentry>
+<varlistentry><term><literal>-theme</literal> <replaceable>name</replaceable></term>
+<listitem><para>Select <literal>default</literal>, <literal>dark</literal>, or
+<literal>light</literal>. The equivalent X resource is <literal>colorTheme</literal>.
+Options &gt; Color Theme switches the current terminal without resetting it.
+Font and theme choices made in the Options menu are saved automatically in
+<filename>~/.dt/dttermrc</filename> for the next launch. Startup options and
+X resources take precedence over these saved defaults.
+The Default theme uses the configured foreground and background; optional
+<literal>color0</literal> through <literal>color15</literal> X resources override
+its ANSI palette. Explicit RGB colors and indexed colors 16 through 255 are
+not redefined by a theme.</para></listitem>
 </varlistentry>
 <varlistentry><term><literal>-fb</literal> <symbol role="variable">fontset</symbol></term>
 <listitem>

@@ -81,10 +81,6 @@
 #include "ColorEdit.h"
 #include "ColorPalette.h"
 
-#ifdef sun
-#include "OWsync.h"
-#endif
-
 /*+++++++++++++++++++++++++++++++++++++++*/
 /* include extern functions              */
 /*+++++++++++++++++++++++++++++++++++++++*/
@@ -2297,10 +2293,6 @@ void
    /* update Xrdb for non Motif1.1 clients */
    if (style.xrdb.writeXrdbColors)
      {
-#ifdef sun
-       OWsyncColorResources(style.display, TypeOfMonitor, 
-		pCurrentPalette->color);
-#else
        int chipnum = TypeOfMonitor == XmCO_HIGH_COLOR ? 4 : 1;
        sprintf(xrdb_string, 
 	       "*background: #%04X%04X%04X\n*foreground: #%04X%04X%04X\n",
@@ -2311,7 +2303,6 @@ void
 	       pCurrentPalette->color[chipnum].fg.green, 
 	       pCurrentPalette->color[chipnum].fg.blue);
        _DtAddToResource(style.display, xrdb_string);
-#endif
    }
 }
  

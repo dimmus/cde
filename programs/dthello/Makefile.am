@@ -10,10 +10,6 @@ bin_PROGRAMS = dthello
 
 dthello_LDADD = $(LIBSVC) $(XTLIB) $(X11LIB)
 
-if SOLARIS
-dthello_LDADD += -lgen
-endif
-
 if LINUX
 dthello_LDADD += $(TIRPCLIB)
 endif

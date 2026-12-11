@@ -39,9 +39,6 @@
 #define _DtPrint_h
 
 #include <Xm/Xm.h>
-#if 0 && defined(PRINTING_SUPPORTED)
-#include <X11/extensions/Print.h> 
-#endif /* PRINTING_SUPPORTED */
 
 #ifdef __cplusplus
 extern "C" {

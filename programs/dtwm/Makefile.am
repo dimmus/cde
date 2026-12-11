@@ -28,11 +28,6 @@ dtwm_LDADD = $(LIBHELP) $(LIBWIDGET) $(LIBSVC) $(LIBTT) $(LIBXIN) \
 	$(MATHLIB)
 dtfplist_LDADD = $(LIBWIDGET) $(LIBSVC) $(TIRPCLIB) $(XMLIB) $(XTLIB) $(X11LIB)
 
-if SOLARIS
-dtwm_LDADD += -lintl -lresolv
-dtfplist_LDADD += -lintl -lresolv
-endif
-
 dtwm_SOURCES = WmCDInfo.c      WmCDecor.c      WmCEvent.c \
                WmCPlace.c      WmColormap.c    WmError.c \
                WmEvent.c       WmEwmh.c        WmFeedback.c \

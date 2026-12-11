@@ -38,11 +38,6 @@ CLEANFILES = dummy.cxx
 libtt_la_LIBADD = api/c/libapi.la api/dnd/libdnd.la db/libdb.la mp/libmp.la \
 		  util/libutil.la tttk/libtttk.la $(XTLIB) $(X11LIB)
 
-if SOLARIS
-# This stuff should be figured out by configure
-libtt_la_LIBADD += -lnsl -lsocket -lintl -lw
-endif
-
 if LINUX
 libtt_la_LIBADD += $(TIRPCLIB)
 endif

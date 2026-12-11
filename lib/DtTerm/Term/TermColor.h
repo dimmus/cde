@@ -35,8 +35,12 @@
 #define	_Dt_TermColor_h
 
 void _DtTermColorInit(Widget w);
+Boolean _DtTermColorSetValues(Widget old, Widget w, ArgList args,
+        Cardinal numArgs);
 void _DtTermColorDestroy(Widget w);
-void _DtTermColorInitializeColorPair(Widget w, VtColorPair colorPair);
+enhValue _DtTermColorFromIndex(unsigned int index);
+Pixel _DtTermColorPixel(Widget w, enhValue color, Boolean background,
+        Boolean dim);
 
 #endif	/* _Dt_TermColor_h */
 /* DON'T ADD ANYTHING AFTER THIS #endif... */

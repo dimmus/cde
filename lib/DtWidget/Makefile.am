@@ -35,11 +35,6 @@ $(VSCRIPT_DIR)/libDtWidget-exports.ver: $(EXPORTS_DIR)/libDtWidget.sym
 
 libDtWidget_la_LIBADD = $(LIBSVC) $(XMLIB) $(XTLIB) $(X11LIB)
 
-if SOLARIS
-libDtWidget_la_CFLAGS += -DNO_REGCOMP
-libDtWidget_la_LIBADD += -lw -lintl
-endif
-
 
 libDtWidget_la_SOURCES = ComboBox.c      Control.c       DialogBox.c \
 			 DtMsgs.c        DtStrDefs.c     EditAreaData.c \

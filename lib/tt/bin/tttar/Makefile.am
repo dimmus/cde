@@ -12,10 +12,6 @@ tttar_CXXFLAGS = $(CDE_CXXFLAGS) -I$(srcdir)/../../lib $(TT_VERSION_DEFINE)
 tttar_LDADD = ../../slib/libstt.a ../../mini_isam/libisam.a \
 	$(LIBTT) $(TIRPCLIB)
 
-if SOLARIS
-tttar_LDADD += -lintl -lsocket -lnsl
-endif
-
 tttar_SOURCES = tttar.C \
 		archiver.C \
 		tttar_utils.C \

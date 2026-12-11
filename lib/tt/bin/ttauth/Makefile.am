@@ -12,8 +12,4 @@ if LINUX
 ttauth_LDADD += $(TIRPCLIB)
 endif
 
-if SOLARIS
-ttauth_LDADD += -lintl -lsocket -lnsl
-endif
-
 ttauth_SOURCES = ttauth.c process.c

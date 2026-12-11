@@ -26,7 +26,8 @@ dtterm_CFLAGS = $(CDE_CFLAGS) -I$(top_srcdir)/lib/DtTerm/TermPrim	\
 
 dtterm_SOURCES = DtTermLogit.c DtTermMain.c DtTermFallBackResources.c	\
 		 sunDtTermServer.c DtTermSyntax.c DtTermLogit.h		\
-		 DtTermMain.h DtTermServer.h DtTermSyntax.h
+			 DtTermMain.h DtTermServer.h DtTermSyntax.h \
+			 DtTermPreferences.c DtTermPreferences.h
 
 CPP_TARGETS = dtterm.ti DtTermFallBackResources.c.src	\
 	DtTermFallBackResources.c Dtterm.ad

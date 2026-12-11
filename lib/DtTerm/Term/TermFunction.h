@@ -79,6 +79,8 @@ extern void _DtTermFuncTab(Widget w, int count,
 	FunctionSource functionSource);
 
 extern void _DtTermVideoEnhancement(Widget w,int value);
+extern void _DtTermColorEnhancement(Widget w, Boolean background,
+        unsigned int color);
 
 extern void _DtTermFontEnhancement(Widget w,int value);
 

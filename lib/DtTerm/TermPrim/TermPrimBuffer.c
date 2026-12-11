@@ -112,15 +112,8 @@ _DtTermPrimBufferCreateBuffer
 	tabs[i] = 0 == i % 8;
     }
 
-    /* 
-    ** decide how many bytes to allocate per character...
-    */
-    BYTES_PER_CHAR(newTB) = MB_CUR_MAX == 1 ? 1 : sizeof(wchar_t);
-
-    /* 
-    ** setting debug flag m:1 forces us into wide char mode...
-    */
-    DebugF('m', 1, BYTES_PER_CHAR(newTB) = sizeof(wchar_t));
+    /* Terminal text uses Unicode cells regardless of the process locale. */
+    BYTES_PER_CHAR(newTB) = sizeof(wchar_t);
 
     /*
     ** now malloc the individual lines...
@@ -658,7 +651,7 @@ CheckTermBuffer
     }
 }
 
-short
+int
 _DtTermPrimBufferGetText
 (
     const TermBuffer      tb,
@@ -669,92 +662,44 @@ _DtTermPrimBufferGetText
     const Boolean         needWideChar
 )
 {
-    short           retLen;
+    int             retLen = 0;
     short           colWidth;
-    short           mbLen;
-    char           *pChar;
-    wchar_t        *pwc;
+    const wchar_t  *pwc;
     TermCharInfoRec charInfoFirst;
     TermCharInfoRec charInfoLast;
-    
-    if (!VALID_ROW(tb, row) || !VALID_COL(tb, col))
-    {
-        return(0);
-    }
-    
-    colWidth = MIN(width, WIDTH(LINE_OF_TBUF(tb, row)) - col);
-    if (colWidth > 0)
-    {
-	_DtTermPrimGetCharacterInfo(tb, row, col, &charInfoFirst);
-	_DtTermPrimGetCharacterInfo(tb, row, col + colWidth - 1, &charInfoLast);
-	
-	if ((BYTES_PER_CHAR(tb) > 1) && !needWideChar)
-	{
-	    /*
-	    ** our caller wants multi-byte characters...
-	    */
-	    retLen = 0;
-	    pChar  = buffer;
-	    
-	    for (pwc = charInfoFirst.u.pwc; pwc <= charInfoLast.u.pwc; pwc++)
-	    {
-		if (*pwc == TermCELL_CONT)
-		{
-		    continue;
-		}
-		mbLen = wctomb(pChar, *pwc);
-		if (mbLen > 0)
-		{
-		    pChar  += mbLen;
-		    retLen += mbLen;
-		}
-		else
-		{
-		    fprintf(stderr, "_DtTermPrimBufferGetText: invalid wide char.\n");
-		}
-	    }
-	}
-	else if (BYTES_PER_CHAR(tb) > 1)
-	{
-	    /*
-	    ** the first (number of characters) bytes of the wide
-	    ** characters (this is what this has always returned)...
-	    */
-	    short n = 0;
 
-	    for (pwc = charInfoFirst.u.pwc; pwc <= charInfoLast.u.pwc; pwc++)
-	    {
-		if (*pwc != TermCELL_CONT)
-		{
-		    n++;
-		}
-	    }
-	    retLen = 0;
-	    for (pwc = charInfoFirst.u.pwc; retLen < n; pwc++)
-	    {
-		if (*pwc != TermCELL_CONT)
-		{
-		    mbLen = MIN((short) sizeof(wchar_t), n - retLen);
-		    memcpy(buffer + retLen, pwc, mbLen);
-		    retLen += mbLen;
-		}
-	    }
-	}
-	else
-	{
-	    retLen = charInfoLast.idx - charInfoFirst.idx + 1;
-	    memcpy(buffer, charInfoFirst.u.pc, retLen);
-	}
+    if (!VALID_ROW(tb, row) || !VALID_COL(tb, col))
+        return 0;
+
+    colWidth = MIN(width, WIDTH(LINE_OF_TBUF(tb, row)) - col);
+    if (colWidth <= 0)
+        return 0;
+
+    _DtTermPrimGetCharacterInfo(tb, row, col, &charInfoFirst);
+    _DtTermPrimGetCharacterInfo(tb, row, col + colWidth - 1, &charInfoLast);
+    if (!needWideChar) {
+        for (pwc = charInfoFirst.u.pwc; pwc <= charInfoLast.u.pwc; pwc++) {
+            if (*pwc != TermCELL_CONT)
+                retLen += _DtTermUtf8Encode(*pwc, buffer + retLen);
+        }
+    } else {
+        /* Preserve the historical raw byte view: its length is the number
+         * of characters, not the number of wchar_t bytes. */
+        int n = 0;
+
+        for (pwc = charInfoFirst.u.pwc; pwc <= charInfoLast.u.pwc; pwc++) {
+            if (*pwc != TermCELL_CONT)
+                n++;
+        }
+        for (pwc = charInfoFirst.u.pwc; retLen < n; pwc++) {
+            if (*pwc != TermCELL_CONT) {
+                int len = MIN((int) sizeof(wchar_t), n - retLen);
+                memcpy(buffer + retLen, pwc, len);
+                retLen += len;
+            }
+        }
     }
-    else
-    {
-	/*
-	** colWidth == 0, there is nothing to return
-	*/
-	retLen = 0;
-    }
-    
-    return(retLen);
+    return retLen;
 }
 
 int

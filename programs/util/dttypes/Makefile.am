@@ -6,7 +6,3 @@ bin_PROGRAMS = dttypes
 
 dttypes_LDADD = $(LIBSVC) $(XTLIB)
 
-if SOLARIS
-dttypes_LDADD += -lgen
-endif
-
