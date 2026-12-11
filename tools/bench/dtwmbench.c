@@ -103,6 +103,7 @@
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
+#include <X11/keysym.h>
 #include <X11/extensions/XTest.h>
 
 #include "dtwmbench.h"
@@ -1000,6 +1001,47 @@ static long drag_run(long n)
 	return n;
 }
 
+/* Send a second hint well inside a one-second frame, then end the drag. */
+static long drag_end_run(int cancel)
+{
+	unsigned int grabs = __atomic_load_n(&shm->grab_seq, __ATOMIC_ACQUIRE);
+	int x = drag_x + DRAG_START + 1, y = drag_y + DRAG_START + 1;
+	double t0;
+
+	XTestFakeButtonEvent(dpy, 1, True, CurrentTime);
+	XTestFakeMotionEvent(dpy, -1, x - 1, y - 1, CurrentTime);
+	wait_grab(grabs, "the start of the paced drag");
+	XTestFakeMotionEvent(dpy, -1, x, y, CurrentTime);
+	wait_query(x, y, "the previous paced frame");
+	XTestFakeMotionEvent(dpy, -1, x + 1, y + 1, CurrentTime);
+	XFlush(dpy);
+	sleep_ms(40);
+	t0 = now_ns();
+	if (cancel) {
+		KeyCode escape = XKeysymToKeycode(dpy, XK_Escape);
+
+		XTestFakeKeyEvent(dpy, escape, True, CurrentTime);
+		XTestFakeKeyEvent(dpy, escape, False, CurrentTime);
+	}
+	XTestFakeButtonEvent(dpy, 1, False, CurrentTime);
+	sync_wm();
+	phase_ns = now_ns() - t0;
+	drag_steps = cancel ? -DRAG_START : 2;
+	return 1;
+}
+
+static long drag_release_run(long n)
+{
+	(void)n;
+	return drag_end_run(0);
+}
+
+static long drag_cancel_run(long n)
+{
+	(void)n;
+	return drag_end_run(1);
+}
+
 /* Check where the drag left the window, then remove it. */
 static void drag_teardown(void)
 {
@@ -1408,6 +1450,13 @@ static const char *const xrm_opaque[] = {
 	NULL
 };
 
+static const char *const xrm_opaque_slow[] = {
+	"Dtwm*moveOpaque: True",
+	"Dtwm*freezeOnConfig: False",
+	"Dtwm*moveOpaqueRate: 1",
+	NULL
+};
+
 static const char *const xrm_outline[] = {
 	"Dtwm*moveOpaque: False",
 	"Dtwm*freezeOnConfig: False",
@@ -1436,6 +1485,12 @@ static const struct bench_case cases[] = {
 	  destroy_windows, 0, 0 },
 	{ "drag-move", "drag a window by its title bar, opaque move, per step",
 	  xrm_opaque, 500, move_setup, drag_run, drag_teardown, 0, 0 },
+	{ "drag-move-paced", "opaque move at the default pace, per step",
+	  xrm_hold_opaque, 30, move_setup, drag_run, drag_teardown, 0, 0 },
+	{ "drag-release-paced", "release during a pending opaque frame at 1 Hz",
+	  xrm_opaque_slow, 1, move_setup, drag_release_run, drag_teardown, 0, 0 },
+	{ "drag-cancel-paced", "cancel during a pending opaque frame at 1 Hz",
+	  xrm_opaque_slow, 1, move_setup, drag_cancel_run, drag_teardown, 0, 0 },
 	{ "drag-move-outline", "drag a window by its title bar, outline, per step",
 	  xrm_outline, 500, move_setup, drag_run, drag_teardown, 0, 0 },
 	{ "drag-resize", "resize a window by its corner, per step",
@@ -1720,6 +1775,8 @@ int main(int argc, char **argv)
 			       res.rss_delta);
 		if (bc->memory > 1)
 			printf("  xrss+ %.0f", res.xrss_delta);
+		if (bc->run == drag_release_run || bc->run == drag_cancel_run)
+			printf("  drag-end-ns %.1f", res.phase);
 		printf("\n");
 		fflush(stdout);
 		if (jf) {

@@ -138,16 +138,21 @@ static int opaqueMoveX = 0;    /* for cancel request on opaque moves */
 static int opaqueMoveY = 0;
 
 /*
- * Opaque moves are paced to moveOpaqueRate per second (the display's
- * refresh rate by default): a pointer can report hundreds of positions
- * a second, each of which made the X server move the frame and repaint
- * what it uncovers, though no more than one per refresh can be seen.
- * Without acceleration (modesetting with AccelMethod none, as on a
- * VMware guest) that took a fifth of a CPU and the frame trailed the
- * pointer in jerks.  The time of the last opaque move, in microseconds
- * of CLOCK_MONOTONIC (0: none yet in this move).
+ * Keep the outstanding motion hint until the next frame is due.  The
+ * server coalesces subsequent motion until we acknowledge it with
+ * XQueryPointer.  Other configuration input can be handled meanwhile.
  */
-static long long lastOpaqueMoveUs = 0;
+typedef struct
+{
+    long long intervalUs;
+    long long lastMoveUs;
+    Boolean hintPending;
+    XEvent hint;
+} OpaqueMovePace;
+
+static void GetConfigEventInternal (Display *display, Window window,
+    unsigned long mask, int curX, int curY, int oX, int oY,
+    unsigned oWidth, unsigned oHeight, XEvent *pev, OpaqueMovePace *pace);
 
 static long long
 MonotonicUs (void)
@@ -156,32 +161,6 @@ MonotonicUs (void)
 
     clock_gettime (CLOCK_MONOTONIC, &ts);
     return (long long) ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
-}
-
-/*
- * Called before a motion hint is answered (and the next one asked for)
- * while a window is moved opaquely: waits out the rest of the frame
- * interval.  The server sends no further hint meanwhile, so nothing
- * piles up, and the query that follows gets the newest position.
- */
-static void
-PaceOpaqueMove (Display *display)
-{
-    int rate = wmGD.pActiveSD->moveOpaqueRate;
-    long long wait;
-
-    if (rate <= 0 || lastOpaqueMoveUs == 0)
-	return;
-    wait = lastOpaqueMoveUs + 1000000 / rate - MonotonicUs ();
-    if (wait > 0) {
-	struct timespec ts;
-
-	XFlush (display);
-	ts.tv_sec = wait / 1000000;
-	ts.tv_nsec = (long) (wait % 1000000) * 1000;
-	while (nanosleep (&ts, &ts) != 0 && errno == EINTR)
-	    ;
-    }
 }
 static int moveX = 0;		/* root coords of UL corner of frame */
 static int moveY = 0;
@@ -373,6 +352,7 @@ void HandleClientFrameMove (ClientData *pcd, XEvent *pev)
     int big_inc, keyMultiplier;
     int newX, newY;
     XEvent event, KeyEvent;
+    OpaqueMovePace pace = {0};
 
     if (pev) {
 	firstTime = True;
@@ -403,6 +383,12 @@ void HandleClientFrameMove (ClientData *pcd, XEvent *pev)
 	GetClipDimensions (pcd, True);
     }
 
+    if (pcd->pSD->moveOpaque && pcd->pSD->moveOpaqueRate > 0 &&
+	!(wmGD.movingIcon && pcd->pSD->useIconBox && P_ICON_BOX(pcd)))
+    {
+	pace.intervalUs = 1000000 / pcd->pSD->moveOpaqueRate;
+    }
+
     moveDone = False;
     while (!moveDone) 
     {
@@ -415,9 +401,9 @@ void HandleClientFrameMove (ClientData *pcd, XEvent *pev)
 	else 
 	{
 	    pev = &event;
-	    GetConfigEvent(DISPLAY, grab_win, CONFIG_MASK, 
+	    GetConfigEventInternal (DISPLAY, grab_win, CONFIG_MASK,
 		moveLastPointerX, moveLastPointerY, moveX, moveY,
-		moveWidth, moveHeight, &event);
+		moveWidth, moveHeight, &event, &pace);
 	}
 
 	if (pev->type == ClientMessage)
@@ -525,6 +511,8 @@ void HandleClientFrameMove (ClientData *pcd, XEvent *pev)
 			    FALSE /* no size checks */);
 	    if (pcd->pSD->moveOpaque)
 	    {
+		if (pace.intervalUs)
+		    pace.lastMoveUs = MonotonicUs ();
 		MoveOpaque (pcd, moveX, moveY, moveWidth, moveHeight);
 	    }
 	    else
@@ -1556,7 +1544,6 @@ void MoveOpaque (ClientData *pcd, int x, int y,
 	XMoveWindow (DISPLAY, pcd->clientFrameWin, x, y);
 	
     }
-    lastOpaqueMoveUs = MonotonicUs ();
     
     /*
      * Clean up exposed frame parts.  Without a round trip: the
@@ -1790,7 +1777,7 @@ WaitForConfigEvent (Display *display, Window window, unsigned long mask,
 
 /*************************************<->*************************************
  *
- *  WaitForConfigEventExposing (display, window, mask, pev)
+ *  WaitForConfigEventExposing (display, window, mask, pev, deadline)
  *
  *
  *  Description:
@@ -1807,7 +1794,8 @@ WaitForConfigEvent (Display *display, Window window, unsigned long mask,
  *
  *  Outputs:
  *  -------
- *  *pev	- event returned.
+ *  *pev	- event returned.  Returns False if a nonzero deadline (in
+ *		  monotonic microseconds) expires before an event arrives.
  *
  *  Comments:
  *  --------
@@ -1816,9 +1804,9 @@ WaitForConfigEvent (Display *display, Window window, unsigned long mask,
  *  the last step are repainted here once the exposures come in.
  *
  *************************************<->***********************************/
-static void
+static Boolean
 WaitForConfigEventExposing (Display *display, Window window,
-			    unsigned long mask, XEvent *pev)
+			    unsigned long mask, XEvent *pev, long long deadline)
 {
     struct pollfd pfd[2];
 
@@ -1832,12 +1820,30 @@ WaitForConfigEventExposing (Display *display, Window window,
      * the server has sent, so poll() only has to wake us up for new
      * input.  Other events stay queued for the main loop.
      */
-    while (!CheckConfigEvent (display, window, mask, pev))
+    for (;;)
     {
+	int timeout = -1;
+
+	if (CheckConfigEvent (display, window, mask, pev))
+	    return (True);
 	PullQueuedExposureEvents ();
 	if (CheckConfigEvent (display, window, mask, pev))
-	    break;
-	(void) poll (pfd, 2, -1);
+	    return (True);
+	if (deadline)
+	{
+	    long long remaining = deadline - MonotonicUs ();
+
+	    if (remaining <= 0)
+		return (False);
+	    timeout = (int) ((remaining + 999) / 1000);
+	}
+	if (poll (pfd, 2, timeout) < 0 && errno != EINTR)
+	{
+	    if (deadline)
+		return (False);
+	    NextConfigEvent (display, window, mask, pev);
+	    return (True);
+	}
     }
 
 } /* END OF FUNCTION WaitForConfigEventExposing */
@@ -4236,6 +4242,16 @@ void SetPointerPosition (int newX, int newY, int *actualX, int *actualY)
  *************************************<->***********************************/
 void GetConfigEvent (Display *display, Window window, unsigned long mask, int curX, int curY, int oX, int oY, unsigned oWidth, unsigned oHeight, XEvent *pev)
 {
+    GetConfigEventInternal (display, window, mask, curX, curY, oX, oY,
+			    oWidth, oHeight, pev, NULL);
+}
+
+static void
+GetConfigEventInternal (Display *display, Window window, unsigned long mask,
+			int curX, int curY, int oX, int oY,
+			unsigned oWidth, unsigned oHeight, XEvent *pev,
+			OpaqueMovePace *pace)
+{
     Window root_ret, child_ret;
     int root_x, root_y, win_x, win_y;
     unsigned int mask_ret;
@@ -4244,48 +4260,65 @@ void GetConfigEvent (Display *display, Window window, unsigned long mask, int cu
 
     while (!eventToReturn)
     {
-	/* 
-	 * Suck up pointer motion events 
-	 */
-	gotEvent = False;
-	while (CheckConfigEvent (display, window, mask, pev))
+	if (pace && pace->hintPending)
 	{
-	    gotEvent = True;
-	    if (pev->type != MotionNotify)
-		break;
+	    long long deadline = pace->lastMoveUs + pace->intervalUs;
+
+	    while (WaitForConfigEventExposing (display, window, mask, pev,
+					       deadline))
+	    {
+		/* Keep the hint in case this input does not end the drag. */
+		if (pev->type != MotionNotify)
+		    return;
+		if (pev->xmotion.is_hint == NotifyHint)
+		    pace->hint = *pev;
+	    }
+	    *pev = pace->hint;
+	    pace->hintPending = False;
 	}
-
-	if (!gotEvent)
+	else
 	{
-	    /*
-	     * Block until the next event.  The pointer is grabbed with
-	     * PointerMotionHintMask, so a motion hint arrives as soon as
-	     * the pointer moves; there is no need to poll its position.
-	     * If the server is not grabbed, flash the XOR frame outline
-	     * while waiting, unless the outline is shown with windows or
-	     * a window is being moved opaquely (resizing and placement
-	     * always use the outline).
-	     */
+	    /* Keep only the latest motion before the next other input. */
+	    gotEvent = False;
+	    while (CheckConfigEvent (display, window, mask, pev))
+	    {
+		gotEvent = True;
+		if (pev->type != MotionNotify)
+		    break;
+	    }
 
-	    if (!FREEZE_ON_CONFIG && !wmGD.useWindowOutline &&
-		!(wmGD.pActiveSD->moveOpaque &&
-		  wmGD.configAction == MOVE_CLIENT))
-		WaitForConfigEvent (display, window, mask,
-				    oX, oY, oWidth, oHeight, pev);
-	    else if (configExposePending)
-		WaitForConfigEventExposing (display, window, mask, pev);
-	    else
-		NextConfigEvent (display, window, mask, pev);
+	    if (!gotEvent)
+	    {
+		/*
+		 * Block for the next configuration event.  Flash a root XOR
+		 * outline while waiting if the server is not grabbed.
+		 */
+		if (!FREEZE_ON_CONFIG && !wmGD.useWindowOutline &&
+		    !(pace && pace->intervalUs) &&
+		    !(wmGD.pActiveSD->moveOpaque &&
+		      wmGD.configAction == MOVE_CLIENT))
+		    WaitForConfigEvent (display, window, mask,
+					oX, oY, oWidth, oHeight, pev);
+		else if (configExposePending)
+		    WaitForConfigEventExposing (display, window, mask, pev, 0);
+		else
+		    NextConfigEvent (display, window, mask, pev);
+	    }
+
+	    if (pace && pace->lastMoveUs && pev->type == MotionNotify &&
+		pev->xmotion.is_hint == NotifyHint &&
+		MonotonicUs () < pace->lastMoveUs + pace->intervalUs)
+	    {
+		pace->hint = *pev;
+		pace->hintPending = True;
+		continue;
+	    }
 	}
 
 	eventToReturn = True;
 	if (pev->type == MotionNotify &&
 	    pev->xmotion.is_hint == NotifyHint)
 	{
-	    if (wmGD.pActiveSD->moveOpaque &&
-		wmGD.configAction == MOVE_CLIENT)
-		PaceOpaqueMove (display);
-
 	    /* 
 	     * "Ack" the motion notify hint.  This also asks the server
 	     * for the next hint.
