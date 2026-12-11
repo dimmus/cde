@@ -196,7 +196,7 @@ And from the second:
 - Configurable install roots for distribution packaging
   (`--with-cde-install-dir`, `--with-cde-data-dir`,
   `--with-cde-config-dir`, `--with-cde-state-dir`) with a checker,
-  `util/check-fhs.sh`; `--with-pam-dir`; a systemd unit for dtlogin when
+  `programs/util/check-fhs.sh`; `--with-pam-dir`; a systemd unit for dtlogin when
   systemd is in use; installation into a staging directory and as
   non-root.
 - Documentation can be built per part (`--disable-help-docs`,

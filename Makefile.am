@@ -1,5 +1,6 @@
 docsdir = $(CDE_INSTALLATION_TOP)
-docs_DATA = CONTRIBUTORS COPYING copyright HISTORY README.md
+docs_DATA = CONTRIBUTORS COPYING copyright HISTORY README.md THIRD-PARTY-NOTICES
+EXTRA_DIST = THIRD-PARTY-NOTICES
 
 MAINTAINERCLEANFILES = Makefile.in \
             configure libtool \
@@ -30,7 +31,8 @@ MAINTAINERCLEANFILES = Makefile.in \
 # (autoheader, config.status) when configure.ac changes, and everything
 # else includes it.  Built last, a plain "make" after such a change
 # compiled the whole tree against the stale header.
-SUBDIRS = include util lib programs
+# tradcpp must be built before the libraries that generate resources with it.
+SUBDIRS = include programs/util/tradcpp lib programs
 
 # include/Dt/Dt.h is made by configure (see configure.ac) and remade here,
 # before the subdirectories, when Dt.h.in or the version changes.  It is

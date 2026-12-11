@@ -491,7 +491,7 @@ dnl We will go with BSD's tradcpp here...  This is used for
 dnl pre-processing during building of CDE - in the way imake used to
 dnl do.  This is not a replacement for cpp, used at runtime by
 dnl software such as tt_type_comp.
-AC_SUBST(GENCPP, '$(top_builddir)/util/tradcpp/tradcpp')
+AC_SUBST(GENCPP, '$(top_builddir)/programs/util/tradcpp/tradcpp')
 
 dnl make sure it's installed
 AC_PROG_YACC
@@ -1190,8 +1190,7 @@ dnl All of the makefiles we need to generate go here...
 AC_CONFIG_FILES([
 Makefile
 
-util/Makefile
-util/tradcpp/Makefile
+programs/util/tradcpp/Makefile
 
 lib/Makefile
 

@@ -35,10 +35,10 @@ CPP_TARGETS = dtterm.ti DtTermFallBackResources.c.src	\
 BUILT_SOURCES = $(CPP_TARGETS)
 CLEANFILES = $(CPP_TARGETS)
 
-TRADCPP = $(top_builddir)/util/tradcpp/tradcpp
+TRADCPP = $(top_builddir)/programs/util/tradcpp/tradcpp
 
 $(TRADCPP):
-	$(MAKE) -C $(top_builddir)/util/tradcpp tradcpp
+	$(MAKE) -C $(top_builddir)/programs/util/tradcpp tradcpp
 
 cfgdir = $(CDE_INSTALLATION_TOP)/config
 dist_cfg_DATA = dtterm.ti

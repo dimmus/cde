@@ -2200,11 +2200,6 @@ programs/util/dttypes/dttypes
 util/scripts/mergelib
 util/scripts/xmkmf
 
-# debian packaging
-debian/cde-desktop
-debian/patches
-debian/.debhelper
-
 # MSGCAT changes
 programs/dtdspmsg/MsgCat.c
 programs/dtexec/MsgCat.c
@@ -2247,7 +2242,7 @@ cde_config.h.in
 lib/DtTerm/util/lineToData
 lib/csa/y.tab.c
 lib/csa/y.tab.h
-util/tradcpp/tradcpp
+programs/util/tradcpp/tradcpp
 
 programs/dtlogin/config/sys.dtprofile
 programs/localized/*/config/0100.session

@@ -9,7 +9,7 @@
 #
 # Usage:
 #   make install DESTDIR=$PWD/staging
-#   ./util/check-fhs.sh staging
+#   sh programs/util/check-fhs.sh staging
 #
 # Or, more usefully, build with non-default flags and run the check:
 #
@@ -23,7 +23,7 @@
 #     --with-cde-libexec-dir=/usr/libexec/cde
 #   make
 #   make install DESTDIR=$PWD/fhs-staging
-#   ./util/check-fhs.sh fhs-staging
+#   sh programs/util/check-fhs.sh fhs-staging
 #
 # Exits 0 if the tree is clean; non-zero (with a list of offending
 # files and line numbers) if any "/usr/dt", "/etc/dt", or "/var/dt"
@@ -59,7 +59,7 @@ echo "==> Scanning $DESTDIR for surviving /usr/dt, /etc/dt, /var/dt literals"
 
 found=$(grep -rIl --binary-files=without-match \
     --exclude='COPYING' --exclude='HISTORY' --exclude='README.md' \
-    --exclude='copyright' --exclude='CONTRIBUTORS' \
+    --exclude='copyright' --exclude='CONTRIBUTORS' --exclude='THIRD-PARTY-NOTICES' \
     --exclude='*.1' --exclude='*.1m' --exclude='*.3' \
     --exclude='*.4' --exclude='*.5' --exclude='*.6' \
     --exclude-dir='man*' --exclude-dir='help' --exclude-dir='infolib' \
