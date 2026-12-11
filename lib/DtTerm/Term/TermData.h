@@ -57,6 +57,7 @@ typedef struct _VtColorPairRec {
     XColor bg;
     XColor hb;
     Boolean allocated;
+    Boolean hbInitialized;
     Boolean hbValid;
     Boolean initialized;
 } VtColorPairRec, *VtColorPair;
@@ -132,6 +133,7 @@ typedef struct _DtTermDataRec {
     Pixel defaultBackground;
     Pixmap defaultBackgroundPixmap;
     Boolean themePixelsAllocated;
+    Boolean baseFgKnown;
     Boolean rgbVisualKnown;
     Boolean rgbTrueColor;
     struct {

@@ -1234,6 +1234,29 @@ GetMetaMask
     return(0);
 }
 
+static unsigned int
+LookupMetaMask(Display *display)
+{
+    XModifierKeymap *modifiers;
+    KeySym *keysyms;
+    int minKeycode, maxKeycode, keysymsPerKeycode;
+    unsigned int mask = 0;
+
+    modifiers = XGetModifierMapping(display);
+    if (modifiers) {
+	XDisplayKeycodes(display, &minKeycode, &maxKeycode);
+	keysyms = XGetKeyboardMapping(display, minKeycode,
+		maxKeycode - minKeycode + 1, &keysymsPerKeycode);
+	if (keysyms) {
+	    mask = GetMetaMask(modifiers, keysyms, keysymsPerKeycode,
+		    minKeycode, maxKeycode);
+	    XFree(keysyms);
+	}
+	XFreeModifiermap(modifiers);
+    }
+    return mask ? mask : Mod1Mask;
+}
+
 /*ARGSUSED*/
 static void
 Initialize(Widget ref_w, Widget w, Arg *args, Cardinal *num_args)
@@ -1241,10 +1264,6 @@ Initialize(Widget ref_w, Widget w, Arg *args, Cardinal *num_args)
     DtTermPrimitiveWidget tw = (DtTermPrimitiveWidget) w;
     DtTermPrimData tpd;
     XModifierKeymap *modifierMapping;
-    KeySym *keyboardMapping;
-    int minKeycodes;
-    int maxKeycodes;
-    int keysymsPerKeycode;
     XmRepTypeId shadowTypeID;
 
     Debug('T', timeStamp("TermPrim Initialize() starting"));
@@ -1479,28 +1498,15 @@ Initialize(Widget ref_w, Widget w, Arg *args, Cardinal *num_args)
 	    tw->term.shadowType = DtSHADOW_IN;
     }
 
-    /* get the keyboard modifier mapping... */
+    /* Get the caps lock keycodes. The full keyboard map is only needed
+     * when a key is entered in kshMode. */
     modifierMapping = XGetModifierMapping(XtDisplay(w));
-    (void) XDisplayKeycodes(XtDisplay(w), &minKeycodes, &maxKeycodes);
-    keyboardMapping = XGetKeyboardMapping(XtDisplay(w), minKeycodes,
-	    maxKeycodes - minKeycodes + 1, &keysymsPerKeycode);
-
-    /* get the caps lock keycodes... */
-    tpd->capsLockKeyCodes = GetCapsLockKeyCodes(modifierMapping,
-	    &tpd->numCapsLockKeyCodes);
-
-    /* get the modifier bit that corresponds to meta.
-     * If there is none, use mod1...
-     */
-    tpd->metaMask = GetMetaMask(modifierMapping, keyboardMapping,
-	    keysymsPerKeycode, minKeycodes, maxKeycodes);
-    if (!tpd->metaMask) {
-	/* default to mod1... */
-	tpd->metaMask = Mod1Mask;
+    if (modifierMapping) {
+	tpd->capsLockKeyCodes = GetCapsLockKeyCodes(modifierMapping,
+		&tpd->numCapsLockKeyCodes);
+	XFreeModifiermap(modifierMapping);
     }
-	    
-    (void) XFree(keyboardMapping);
-    (void) XFreeModifiermap(modifierMapping);
+    tpd->metaMask = 0;
 
     (void) XtAddEventHandler(w,
 	    (EventMask) KeyPressMask | KeyReleaseMask,
@@ -3634,6 +3640,8 @@ _DtTermPrimActionKeyInput(Widget w, XEvent *event, String *params,
         return;
      }
 
+    if (tw->term.kshMode && !tpd->metaMask)
+	tpd->metaMask = LookupMetaMask(XtDisplay(w));
     if (tw->term.kshMode &&
 	    ((keyEvent->state & tpd->metaMask) == tpd->metaMask)) {
        keyEvent->state &= ~tpd->metaMask;

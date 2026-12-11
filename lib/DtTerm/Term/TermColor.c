@@ -104,6 +104,17 @@ AllocColor(Widget w, XColor *color)
     return allocated;
 }
 
+static Boolean
+DebugColorsEnabled(void)
+{
+    Boolean enabled;
+
+    _DtTermProcessLock();
+    enabled = debugColors;
+    _DtTermProcessUnlock();
+    return enabled;
+}
+
 static void
 FreeColor(Widget w, Colormap colormap, Pixel pixel)
 {
@@ -157,15 +168,29 @@ InitAnsiPair(Widget w, VtColorPair pair, const VtColorPairRec *base)
 }
 
 static void
-InitHalfBright(Widget w, VtColorPair pair)
+InitHalfBright(Widget w, DtTermData td, VtColorPair pair)
 {
-    pair->hb.red = pair->fg.red * 3 / 4;
-    pair->hb.green = pair->fg.green * 3 / 4;
-    pair->hb.blue = pair->fg.blue * 3 / 4;
+    const XColor *fg = &pair->fg;
+
+    if (!pair->allocated) {
+        VtColorPair base = &td->colorPairs[0];
+
+        /* A borrowed pixel has no RGB until needed for dim; a failed
+         * ANSI allocation uses the same foreground as the base pair. */
+        if (!td->baseFgKnown) {
+            XQueryColor(XtDisplay(w), td->colorMap, &base->fg);
+            td->baseFgKnown = True;
+        }
+        fg = &base->fg;
+    }
+    pair->hb.red = fg->red * 3 / 4;
+    pair->hb.green = fg->green * 3 / 4;
+    pair->hb.blue = fg->blue * 3 / 4;
     if (!pair->hb.red && !pair->hb.green && !pair->hb.blue)
         pair->hb.red = pair->hb.green = pair->hb.blue = 0xffff / 4;
     pair->hb.flags = DoRed | DoGreen | DoBlue;
     pair->hbValid = AllocColor(w, &pair->hb);
+    pair->hbInitialized = True;
 }
 
 /* Keep 0–15 as references, including both forms of bright ANSI SGR. The
@@ -258,10 +283,14 @@ _DtTermColorPixel(Widget w, enhValue color, Boolean background, Boolean dim)
         pair = &td->colorPairs[color];
         if (!pair->initialized) {
             InitAnsiPair(w, pair, &td->colorPairs[0]);
-            InitHalfBright(w, pair);
+            /* Preserve allocation order when simulating a full colormap. */
+            if (DebugColorsEnabled())
+                InitHalfBright(w, td, pair);
         }
         if (background)
             return pair->bg.pixel;
+        if (dim && !pair->hbInitialized)
+            InitHalfBright(w, td, pair);
         return dim && pair->hbValid ? pair->hb.pixel : pair->fg.pixel;
     }
 
@@ -330,6 +359,7 @@ ConfigurePalette(Widget w, unsigned int theme)
 {
     DtTermWidget tw = (DtTermWidget) w;
     DtTermData td = tw->vt.td;
+    VtColorPair base = &td->colorPairs[0];
     unsigned int i;
     XColor fg = { 0 }, bg = { 0 };
 
@@ -352,9 +382,18 @@ ConfigurePalette(Widget w, unsigned int theme)
             }
         }
     }
-    InitBasePair(w, &td->colorPairs[0], tw->primitive.foreground,
-            tw->core.background_pixel);
-    InitHalfBright(w, &td->colorPairs[0]);
+    /* Borrow Xt's pixels or reuse the RGB values returned by XAllocColor. */
+    if (td->themePixelsAllocated) {
+        base->fg = fg;
+        base->bg = bg;
+    } else {
+        base->fg.pixel = tw->primitive.foreground;
+        base->bg.pixel = tw->core.background_pixel;
+    }
+    td->baseFgKnown = td->themePixelsAllocated;
+    base->initialized = True;
+    if (DebugColorsEnabled())
+        InitHalfBright(w, td, base);
 
     for (i = 0; i < TERM_ANSI_COLORS; i++) {
         VtColorPair pair = &td->colorPairs[i + 1];

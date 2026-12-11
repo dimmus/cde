@@ -240,10 +240,10 @@ BuildPrinterLists(
 	 * ensure the server is a valid Xp server
 	 */
 	display = XOpenDisplay(server_list[i]);
-	if((Display*)NULL == display)
-	    continue;
+	/* X Print discovery is disabled; no server can supply printers. */
+	if (display != NULL)
 	    XCloseDisplay(display);
-	    continue;
+	continue;
 	/*
 	 * add the server to the xp server list
 	 */
