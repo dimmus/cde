@@ -1050,6 +1050,24 @@ xio_error(Display *d)
     return 0;
 }
 
+/* One helper per X display, independent of who owns the public bus names. */
+static int
+claim_display(void)
+{
+    Atom selection = XInternAtom(dpy, "_CDE_DTDBUS", False);
+    Window window = XtWindow(toplevel);
+    int claimed = 0;
+
+    XGrabServer(dpy);
+    if (XGetSelectionOwner(dpy, selection) == None) {
+	XSetSelectionOwner(dpy, selection, window, CurrentTime);
+	claimed = (XGetSelectionOwner(dpy, selection) == window);
+    }
+    XUngrabServer(dpy);
+    XFlush(dpy);
+    return claimed;
+}
+
 static int
 claim_name(sd_bus *bus, const char *name)
 {
@@ -1122,8 +1140,14 @@ main(int argc, char **argv)
 	    usage();
     }
     dpy = XtDisplay(toplevel);
+    /* Xsession starts the helper; dtsession must not save a WM_COMMAND. */
+    XtVaSetValues(toplevel, XtNargc, 0, XtNargv, (String *) NULL, NULL);
     XtRealizeWidget(toplevel);
     XSetIOErrorHandler(xio_error);
+    if (!claim_display()) {
+	note("already running on this X display");
+	return 0;
+    }
     have_xss = XScreenSaverQueryExtension(dpy, &ev, &er);
     if (!have_xss)
 	warn("no MIT-SCREEN-SAVER extension: inhibitions are ignored");
